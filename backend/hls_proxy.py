@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import posixpath
 import re
 import time
+from collections import Counter
 import logging
 from urllib.parse import parse_qs, quote, urljoin
 
@@ -76,10 +78,106 @@ def _playlist_media_url(url: str, parent_host: str) -> str:
     return validated
 
 
+_SEGMENT_TAGS = ("#EXTINF:", "#EXT-X-PROGRAM-DATE-TIME:", "#EXT-X-BITRATE:", "#EXT-X-GAP", "#EXT-X-BYTERANGE:")
+
+
+def without_adverts(text: str, base_url: str) -> str:
+    """Trial "skip_adverts": a media playlist without the short clips a CDN splices in from another folder.
+
+    An advert without sound leaves a TV's audio behind the picture for the rest of the episode. The
+    rule is the one offline downloads use: a block between discontinuities, at most two minutes, every
+    segment outside the folder that holds at least 70% of the episode, no key or map of its own (a
+    line switching encryption off is how these adverts begin), and all such blocks together at most 30%. Anything less clear-cut is returned unchanged.
+    """
+    lines = text.splitlines()
+    # Per block: its segments, whether it has a key or map of its own, the lines saying "no key from
+    # here on" (how the CDNs open an advert), and whether the episode was encrypted when it began.
+    blocks, segments, seconds, tagged, plain, encrypted, began = [], [], 0.0, False, [], False, False
+    for index, line in enumerate([line.strip() for line in lines] + ["#EXT-X-DISCONTINUITY"]):
+        if line == "#EXT-X-DISCONTINUITY":
+            blocks.append((segments, tagged, plain, began))
+            segments, tagged, plain, began = [], False, [], encrypted
+        elif line.startswith("#EXT-X-KEY:"):
+            encrypted = "METHOD=NONE" not in line.upper()
+            if encrypted:
+                tagged = True
+            else:
+                plain.append(index)
+        elif line.startswith("#EXT-X-MAP:"):
+            tagged = True
+        elif line.startswith("#EXTINF:"):
+            try:
+                seconds = float(line[8:].split(",")[0])
+            except ValueError:
+                return text
+        elif line.startswith("#EXT-X-STREAM-INF"):
+            return text  # A master playlist has no segments of its own.
+        elif line and not line.startswith("#"):
+            parsed = urlparse(urljoin(base_url, line))
+            segments.append((seconds, ((parsed.hostname or "").lower(), posixpath.dirname(parsed.path)), index))
+    totals: Counter = Counter()
+    for segments, *_ in blocks:
+        for seconds, place, _ in segments:
+            totals[place] += seconds
+    total = sum(totals.values())
+    if len(totals) < 2 or not total:
+        return text
+    main, main_seconds = totals.most_common(1)[0]
+    if main_seconds < total * .7:
+        return text
+    adverts, drop = [], set()
+    for number, (segments, tagged, plain, began) in enumerate(blocks):
+        if (not segments or tagged or any(place == main for _, place, _ in segments)
+                or sum(seconds for seconds, _, _ in segments) > 120):
+            continue
+        # Taking out "no key from here on" must not leave the next block without the key it needs.
+        if began and number + 1 < len(blocks) and not blocks[number + 1][1]:
+            continue
+        adverts.append(segments)
+        drop.update(plain)
+    if not adverts or sum(seconds for segments in adverts for seconds, _, _ in segments) > total * .3:
+        return text
+    drop.update(index for segments in adverts for _, _, index in segments)
+    for index in sorted(drop):  # Each segment's own tags directly precede its address.
+        before = index - 1
+        while before >= 0 and lines[before].strip().startswith(_SEGMENT_TAGS):
+            drop.add(before)
+            before -= 1
+    kept, pending, started = [], None, False
+    for index, line in enumerate(lines):
+        if index in drop:
+            continue
+        stripped = line.strip()
+        if stripped == "#EXT-X-DISCONTINUITY":
+            pending = line if started else None  # One marker where the advert was; none before the first segment.
+            continue
+        if pending and (stripped.startswith("#EXTINF:") or (stripped and not stripped.startswith("#"))):
+            kept.append(pending)
+            pending = None
+        if stripped and not stripped.startswith("#"):
+            started = True
+        kept.append(line)
+    return "\n".join(kept) + "\n"
+
+
+def _skip_adverts(text: str, base_url: str) -> str:
+    if not trials.on("skip_adverts"):
+        return text
+    try:
+        cleaned = without_adverts(text, base_url)
+    except Exception:
+        trials.count("skip_adverts", fell_back=True)
+        return text
+    if cleaned != text:
+        trials.count("skip_adverts")
+    return cleaned
+
+
 def rewrite_playlist(text: str, base_url: str, origin: str = "", *, nesthub: bool = False, web: bool = False,
                      segments: list[str] | None = None, durations: list[float] | None = None) -> str:
     if len(text) > 2_000_000:
         raise UnsafeURL("playlist too large")
+    text = _skip_adverts(text, base_url)
     if nesthub:
         _validate_nesthub_playlist(text)
     parent_host = (urlparse(base_url).hostname or "").lower()

@@ -34,6 +34,10 @@ TRIALS: dict[str, tuple[tuple[str, ...], str, str]] = {
         ("gimy", "chinaq", "dramaq"), "影劇：記住上次能播的線路",
         "同一部劇換集時先試上次能播的線路，不用每次從頭試。",
     ),
+    "skip_adverts": (
+        ("chinaq", "gimy", "dramaq", "mmov", "mvffm", "hongguo"), "影劇：播放與投放時略過插入的廣告",
+        "片源在影片中間插入的短廣告直接跳過。廣告沒有聲音時，電視後面的聲音會對不上，略過後就不會。",
+    ),
     "missav_remirror": (
         ("missav",), "MissAV：連不上時自動換鏡像",
         "目前的鏡像連不上時自動改用其他鏡像，不用手動重新探測。",

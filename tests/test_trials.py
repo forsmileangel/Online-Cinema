@@ -169,6 +169,70 @@ class LineMemoryTests(Armed):
             self.assertEqual(opened, ['/play/485591-3-2.html'])
 
 
+class SkipAdvertTests(Armed):
+    BASE = 'https://v3.qqqrst.com/show/ep1/index.m3u8'
+    AD = 'https://ads.qqqrst.com/promo/'
+
+    def playlist(self, *blocks, head=()):
+        """Blocks of (count, seconds, prefix, opening lines); a discontinuity between each."""
+        lines = ['#EXTM3U', '#EXT-X-TARGETDURATION:6', *head]
+        for number, (count, seconds, prefix, opening) in enumerate(blocks):
+            if number:
+                lines.append('#EXT-X-DISCONTINUITY')
+            lines += opening
+            for index in range(count):
+                lines += [f'#EXTINF:{seconds},', f'{prefix}{number}-{index}.ts']
+        return '\n'.join(lines + ['#EXT-X-ENDLIST']) + '\n'
+
+    def advert(self, count=6):
+        return (count, 3, self.AD, ['#EXT-X-KEY:METHOD=NONE'])
+
+    def test_adverts_between_and_after_the_episode_are_taken_out(self):
+        text = self.playlist((100, 3, '', []), self.advert(), (60, 3, '', []), self.advert(), (40, 3, '', []), self.advert())
+        cleaned = hls_proxy.without_adverts(text, self.BASE)
+        self.assertNotIn('ads.qqqrst.com', cleaned)
+        self.assertNotIn('METHOD=NONE', cleaned)
+        self.assertEqual(cleaned.count('#EXTINF:'), 200)
+        self.assertEqual(cleaned.count('#EXT-X-DISCONTINUITY'), 2)  # One where each advert stood; none after the last segment.
+        self.assertTrue(cleaned.endswith('#EXT-X-ENDLIST\n'))
+        self.assertEqual(hls_proxy.without_adverts(cleaned, self.BASE), cleaned)
+
+    def test_an_encrypted_episode_keeps_its_key_after_the_advert_or_is_left_alone(self):
+        key = '#EXT-X-KEY:METHOD=AES-128,URI="key.key"'
+        again = self.playlist((100, 3, '', []), self.advert(), (60, 3, '', [key]), head=[key])
+        cleaned = hls_proxy.without_adverts(again, self.BASE)
+        self.assertNotIn('ads.qqqrst.com', cleaned)
+        self.assertEqual(cleaned.count(key), 2)
+        silent = self.playlist((100, 3, '', []), self.advert(), (60, 3, '', []), head=[key])
+        self.assertEqual(hls_proxy.without_adverts(silent, self.BASE), silent)  # Its next block would lose "no key".
+
+    def test_anything_less_clear_cut_is_left_as_it_is(self):
+        cases = dict(
+            same_folder=self.playlist((50, 4, '', []), (50, 4, '', []), (50, 4, '', [])),
+            long_block=self.playlist((200, 3, '', []), (41, 3, self.AD, [])),
+            own_key=self.playlist((100, 3, '', []), (6, 3, self.AD, ['#EXT-X-KEY:METHOD=AES-128,URI="other.key"'])),
+            own_map=self.playlist((100, 3, '', []), (6, 3, self.AD, ['#EXT-X-MAP:URI="init.mp4"'])),
+            no_majority=self.playlist((30, 3, '', []), (30, 3, self.AD, [])),
+            master='#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\na/index.m3u8\n',
+        )
+        for name, text in cases.items():
+            with self.subTest(name=name):
+                self.assertEqual(hls_proxy.without_adverts(text, self.BASE), text)
+
+    def test_the_proxy_skips_adverts_only_while_the_switch_is_on(self):
+        text = self.playlist((100, 3, '', []), self.advert(), (60, 3, '', []))
+        with patch.object(security, '_assert_not_private'):
+            security.remember_media_host('ads.qqqrst.com', source='chinaq')
+            self.assertIn('ads.qqqrst.com', hls_proxy.rewrite_playlist(text, self.BASE))
+            trials.switch('skip_adverts', True)
+            segments = []
+            rewritten = hls_proxy.rewrite_playlist(text, self.BASE, segments=segments, durations=[])
+            self.assertNotIn('ads.qqqrst.com', rewritten)
+            self.assertEqual(len(segments), 160)
+            hls_proxy.rewrite_playlist(self.playlist((50, 4, '', [])), self.BASE)
+        self.assertEqual(self.counts('skip_adverts'), (1, 0))
+
+
 class HongguoHostTests(Armed):
     NEW = 'https://hn.new-line.example/20261113/abc/index.m3u8'
 

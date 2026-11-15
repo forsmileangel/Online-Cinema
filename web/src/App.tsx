@@ -18,6 +18,7 @@ const SettingsPage = lazy(() => import("./pages/Settings").then((m) => ({ defaul
 const OfflineLibrary = lazy(() => import("./components/Offline").then((m) => ({ default: m.OfflineLibrary })));
 import { GridMetricsContext, measureKey, useMeasureGrid } from "./hooks/useGridMetrics";
 import { useSource } from "./source";
+import { rememberWatch } from "./lastWatch";
 
 /** Pages that are mostly cards: they use the full width and put their own scroll back on Back/Forward. */
 function isListPage(p: string) {
@@ -103,6 +104,11 @@ export function App() {
   useEffect(() => {
     document.documentElement.classList.toggle("is-list", list);
   }, [list]);
+
+  // The top bar offers the way back to this video from any other page.
+  useEffect(() => {
+    if (watch) rememberWatch(loc.pathname + loc.search);
+  }, [watch, loc.pathname, loc.search]);
 
   // The phone pairing link works on a device that is not paired yet: that is what it is for.
   if (APP.features.phoneConnection && loc.pathname === "/connect") {

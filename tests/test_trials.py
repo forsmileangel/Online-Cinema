@@ -197,6 +197,38 @@ class SkipAdvertTests(Armed):
         self.assertTrue(cleaned.endswith('#EXT-X-ENDLIST\n'))
         self.assertEqual(hls_proxy.without_adverts(cleaned, self.BASE), cleaned)
 
+    def clip(self, *seconds):
+        """A block in the episode's own folder with these segment lengths."""
+        return [(1, s, f'c{n}-', []) for n, s in enumerate(seconds)]
+
+    def join(self, *groups):
+        """Blocks, where a list of one-segment blocks stands for a single block of several segments."""
+        lines = ['#EXTM3U', '#EXT-X-TARGETDURATION:7']
+        for number, group in enumerate(groups):
+            if number:
+                lines.append('#EXT-X-DISCONTINUITY')
+            for index, (count, seconds, prefix, _opening) in enumerate(group if isinstance(group, list) else [group]):
+                for part in range(count):
+                    lines += [f'#EXTINF:{seconds},', f'{prefix}{number}-{index}-{part}.ts']
+        return '\n'.join(lines + ['#EXT-X-ENDLIST']) + '\n'
+
+    def test_the_same_clip_repeated_in_the_episodes_own_folder_is_an_advert(self):
+        first, second = self.clip(1.7, 3.33, 4.8, 6.63), self.clip(0.3, 2.8, 3.33, 5.3, 6)
+        text = self.join((120, 4, 'm', []), first, (300, 4, 'm', []), second, (300, 4, 'm', []), first, (200, 4, 'm', []), second)
+        cleaned = hls_proxy.without_adverts(text, self.BASE)
+        self.assertEqual(cleaned.count('#EXTINF:'), 920)
+        self.assertNotIn('/c', cleaned.replace(self.BASE, ''))
+        self.assertNotIn('\nc', cleaned)
+        self.assertEqual(cleaned.count('#EXT-X-DISCONTINUITY'), 3)
+
+    def test_short_blocks_are_kept_unless_the_clip_repeats_between_long_stretches(self):
+        once = self.join((120, 4, 'm', []), self.clip(1.7, 3.33, 4.8), (300, 4, 'm', []))
+        self.assertEqual(hls_proxy.without_adverts(once, self.BASE), once)  # A short scene of its own.
+        chopped = self.join(*[self.clip(4, 4, 4, 4, 4) if n % 4 == 0 else self.clip(4, 4, 4, 4, 3 + n / 100) for n in range(40)])
+        self.assertEqual(hls_proxy.without_adverts(chopped, self.BASE), chopped)  # An episode cut every 20 seconds.
+        near = self.join((20, 4, 'm', []), self.clip(2, 3), (300, 4, 'm', []), self.clip(2, 3), (300, 4, 'm', []))
+        self.assertEqual(hls_proxy.without_adverts(near, self.BASE), near)  # A stretch under two minutes beside them.
+
     def test_an_encrypted_episode_keeps_its_key_after_the_advert_or_is_left_alone(self):
         key = '#EXT-X-KEY:METHOD=AES-128,URI="key.key"'
         again = self.playlist((100, 3, '', []), self.advert(), (60, 3, '', [key]), head=[key])

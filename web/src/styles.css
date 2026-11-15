@@ -92,6 +92,7 @@ button { cursor: pointer; }
   padding: 8px 12px; border-radius: 999px;
 }
 .nav a.active, .nav a:hover, .ghost:hover { color: var(--text); background: var(--card); }
+.nav a.resume { color: var(--accent-2); border: 1px solid var(--line); }
 
 .page { padding: 24px 28px 80px; max-width: 1400px; margin: 0 auto; }
 /* Card lists use the whole screen; the scrollbar's room is kept so the column count does not jump. */
@@ -517,7 +518,7 @@ select.field, .field {
   .topbar .src-select .hide-sm { display: none; }
   .topbar .src-select select { min-width: 0; width: 100%; }
   .page { padding: 16px 14px 70px; }
-  .nav .hide-sm { display: none; }
+  .nav .hide-sm, .nav a.resume .hide-sm { display: none; }
 }
 
 .theme-grid {

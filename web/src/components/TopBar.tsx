@@ -4,6 +4,7 @@ import { loadRecent, loadScope, parseScope, rememberSearch, searchPath } from ".
 import { APP } from "../appConfig";
 import { searchHint, sourceGroup, usePageSource, useSource } from "../source";
 import type { SourceInfo } from "../types";
+import { lastWatch } from "../lastWatch";
 
 export function TopBar() {
   const loc = useLocation();
@@ -17,6 +18,9 @@ export function TopBar() {
   const pageSource = usePageSource();
 
   const atHome = /^\/(tv\/?)?$/.test(loc.pathname);
+
+  // The video this tab was last on, offered from every other page (not in TV mode: the remote goes back).
+  const resume = tv || loc.pathname.includes("/watch/") ? "" : lastWatch();
 
   /** The page before this one; the home page when this is the first page opened (a bookmark, a shared link). */
   function goBack() {
@@ -118,6 +122,11 @@ export function TopBar() {
           >
             {showOriginal ? "顯示譯文" : "顯示原文"}
           </button>
+        ) : null}
+        {resume ? (
+          <NavLink to={resume} className="resume" title="回到剛才在看的影片" aria-label="回到剛才在看的影片">
+            ▶<span className="hide-sm"> 回到影片</span>
+          </NavLink>
         ) : null}
         <NavLink to={`${prefix}/`} end>
           首頁

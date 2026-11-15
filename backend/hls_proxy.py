@@ -82,12 +82,14 @@ _SEGMENT_TAGS = ("#EXTINF:", "#EXT-X-PROGRAM-DATE-TIME:", "#EXT-X-BITRATE:", "#E
 
 
 def without_adverts(text: str, base_url: str) -> str:
-    """Trial "skip_adverts": a media playlist without the short clips a CDN splices in from another folder.
+    """Trial "skip_adverts": a media playlist without the short clips a CDN splices into an episode.
 
-    An advert without sound leaves a TV's audio behind the picture for the rest of the episode. The
-    rule is the one offline downloads use: a block between discontinuities, at most two minutes, every
-    segment outside the folder that holds at least 70% of the episode, no key or map of its own (a
-    line switching encryption off is how these adverts begin), and all such blocks together at most 30%. Anything less clear-cut is returned unchanged.
+    After such a clip a TV's sound stays out of step with the picture for the rest of the episode.
+    An advert is a block between discontinuities of at most two minutes with no key or map of its own
+    (a line switching encryption off is how some begin) that either lies wholly outside the folder
+    holding at least 70% of the episode, or is the same clip of at most a minute repeated between
+    stretches of at least two minutes. All adverts together are at most 30% of the episode.
+    Anything less clear-cut is returned unchanged.
     """
     lines = text.splitlines()
     # Per block: its segments, whether it has a key or map of its own, the lines saying "no key from
@@ -120,15 +122,26 @@ def without_adverts(text: str, base_url: str) -> str:
         for seconds, place, _ in segments:
             totals[place] += seconds
     total = sum(totals.values())
-    if len(totals) < 2 or not total:
+    if not total:
         return text
+    length = [sum(seconds for seconds, _, _ in segments) for segments, *_ in blocks]
+    # From another folder than the one holding at least 70% of the episode.
     main, main_seconds = totals.most_common(1)[0]
-    if main_seconds < total * .7:
-        return text
+    suspects = set()
+    if len(totals) > 1 and main_seconds >= total * .7:
+        suspects = {number for number, (segments, *_) in enumerate(blocks)
+                    if segments and all(place != main for _, place, _ in segments)}
+    # Or the same short clip, segment for segment, more than once between long stretches of the episode.
+    shapes = Counter(tuple(seconds for seconds, _, _ in segments) for number, (segments, *_) in enumerate(blocks)
+                     if segments and length[number] <= 60)
+    repeated = {number for number, (segments, *_) in enumerate(blocks)
+                if segments and length[number] <= 60 and shapes[tuple(seconds for seconds, _, _ in segments)] > 1}
+    if all(length[number] >= 120 for number, (segments, *_) in enumerate(blocks)
+           if segments and number not in repeated and number not in suspects):
+        suspects |= repeated
     adverts, drop = [], set()
     for number, (segments, tagged, plain, began) in enumerate(blocks):
-        if (not segments or tagged or any(place == main for _, place, _ in segments)
-                or sum(seconds for seconds, _, _ in segments) > 120):
+        if number not in suspects or tagged or length[number] > 120:
             continue
         # Taking out "no key from here on" must not leave the next block without the key it needs.
         if began and number + 1 < len(blocks) and not blocks[number + 1][1]:

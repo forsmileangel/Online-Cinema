@@ -42,6 +42,8 @@ export function CastBar({ controller, currentEpisode, currentTitle }: { controll
           </button>
           <button className="btn alt" type="button" disabled={!active.session_id || status?.pending_action === "stop"} onClick={() => void control("stop")}>停止投放</button>
           {status?.phase === "error" ? <button className="btn alt" disabled={busy} onClick={() => void controller.retry()}>重試這一集</button> : null}
+          {/* The same as stopping and casting again: the TV starts afresh from where it is. */}
+          {status?.phase !== "error" && (status?.playing || status?.paused) ? <button className="btn alt" type="button" disabled={!canControl} title="聲音和畫面對不上時，讓電視從目前進度重新載入" onClick={() => void controller.retry()}>重新同步聲音</button> : null}
           {status?.quality === "720p" ? <button className="btn alt" type="button" disabled={busy} onClick={() => void controller.restoreQuality()}>恢復原畫質</button> : null}
           {uncertain || status?.idle || status?.phase === "stopped" || status?.phase === "ended" ? <button className="btn alt" type="button" disabled={busy} onClick={() => void returnToLocal()}>我已用遙控器停止，回本機</button> : null}
         </> : null}

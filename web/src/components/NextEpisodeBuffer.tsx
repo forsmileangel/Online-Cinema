@@ -15,6 +15,8 @@ export function NextEpisodeBuffer({ url, title, enabled, castSession, qualityKey
     setStatus(empty);
     if (!enabled || (!url && !castSession)) return;
     if (url.startsWith("/api/offline/media/")) { setStatus({ ...empty, phase: "local" }); return; }
+    // Beside the picture on a wide window this line is no longer inside .player-wrap; the stage holds both.
+    const playerWrap = () => root.current?.closest(".watch-stage")?.querySelector(".player-wrap");
     let alive = true, busy = false, retry = attempt > 0;
     const selectedOwner = castSession ? `cast-${castSession}` : owner;
     const cancel = () => {
@@ -24,7 +26,7 @@ export function NextEpisodeBuffer({ url, title, enabled, castSession, qualityKey
       if (!alive || busy) return;
       busy = true;
       try {
-        const video = root.current?.closest(".player-wrap")?.querySelector("video");
+        const video = playerWrap()?.querySelector("video");
         let ahead = 0;
         if (video) {
           for (let i = 0; i < video.buffered.length; i++) {
@@ -46,7 +48,7 @@ export function NextEpisodeBuffer({ url, title, enabled, castSession, qualityKey
     };
     void pulse();
     const timer = window.setInterval(() => void pulse(), 3000);
-    const container = root.current?.closest(".player-wrap");
+    const container = playerWrap();
     container?.addEventListener("waiting", pulse, true);
     container?.addEventListener("pause", pulse, true);
     window.addEventListener("pagehide", cancel);

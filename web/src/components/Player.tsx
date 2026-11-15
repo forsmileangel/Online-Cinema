@@ -931,6 +931,12 @@ export function Player({
   const nextWindow = Math.min(20, duration * 0.15);
   const showNext = !!nextEpisode && !casting && duration > 30 && currentTime > 0 && duration - currentTime <= nextWindow;
 
+  const fullscreenButton = (
+    <button type="button" onClick={(e) => { e.stopPropagation(); toggleFs(); }}>
+      <span className="lbl">全螢幕</span><span className="ico" aria-hidden>⛶</span>
+    </button>
+  );
+
   return (
     <div
       ref={rootRef}
@@ -950,7 +956,7 @@ export function Player({
       ) : null}
       {pill ? <div className={`loading-pill${waiting ? " spin" : ""}`} role="status">{pill}</div> : null}
       <div className="overlay">
-        <div className="controls" ref={controlsRef} onPointerUp={releaseFocus}>
+        <div className={`controls${tv ? "" : " compact"}`} ref={controlsRef} onPointerUp={releaseFocus}>
           <div
             className="seek"
             ref={barRef}
@@ -988,12 +994,13 @@ export function Player({
               </div>
             ) : null}
           </div>
-          <div className="ctrl-row">
+          {/* Off a TV: two rows (bar, buttons), the episode switcher beside the volume; a TV keeps its own rows. */}
+          <div className={`ctrl-row${tv ? "" : " compact"}`}>
             <button type="button" disabled={casting && !remote?.canControl} aria-label={casting ? isPaused ? "電視續播" : "電視暫停" : isPaused ? "播放" : "暫停"} onClick={(e) => { e.stopPropagation(); togglePlay(); }}>
               {isPaused ? "▶" : "❚❚"}
             </button>
             <span className="times">
-              {casting ? "電視 " : ""}{fmt(shownT)} / {fmt(duration)}
+              {casting ? "電視 " : ""}{fmt(shownT)}{tv ? ` / ${fmt(duration)}` : <span className="dur"> / {fmt(duration)}</span>}
             </span>
             {!casting || hasRemoteVolume ? <div className={`vol${casting ? " cast" : ""}`} onClick={(e) => e.stopPropagation()}
               title={casting ? remote?.status?.volume_scope === "stream" ? "影片音量；電視本身音量仍由遙控器調整" : "投放裝置音量" : "本機音量"}>
@@ -1017,6 +1024,7 @@ export function Player({
               />
               <span className="times">{Math.round(shownVol * 100)}</span>
             </div> : <span className="times">{remote?.uncertain ? "音量暫不可用" : remote?.status?.can_set_volume === false ? "音量請用遙控器" : "讀取投放音量…"}</span>}
+            {tv ? null : episodeControls}
             <span className="spacer" />
             {!casting ? <select
               className="field rate"
@@ -1042,9 +1050,7 @@ export function Player({
               {!levels.some((l) => l.h <= 720) ? <option value={-4}>720p（轉換）</option> : null}
             </select> : <span className="quality-status" aria-label="播放畫質">{videoHeight ? `來源 ${videoHeight}p` : "來源畫質"}</span>}
             <div className="fs-col" onClick={(e) => e.stopPropagation()}>
-              <button type="button" onClick={(e) => { e.stopPropagation(); toggleFs(); }}>
-                <span className="lbl">全螢幕</span><span className="ico" aria-hidden>⛶</span>
-              </button>
+              {tv ? fullscreenButton : null}
               {pipAvailable ? (
                 <button type="button" aria-label="子母畫面" title="子母畫面" onClick={(e) => { e.stopPropagation(); togglePip(); }}>
                   <span className="lbl">子母畫面</span><span className="ico" aria-hidden>⧉</span>
@@ -1065,9 +1071,10 @@ export function Player({
                   <span className="lbl">{favorited ? "已收藏" : "收藏"}</span><span className="ico" aria-hidden>{favorited ? "♥" : "♡"}</span>
                 </button>
               ) : null}
+              {tv ? null : fullscreenButton}
             </div>
           </div>
-          {episodeControls}
+          {tv ? episodeControls : null}
         </div>
       </div>
       {showNext ? (

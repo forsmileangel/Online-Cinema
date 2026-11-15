@@ -82,7 +82,7 @@ function FavUnderFs({ on, onClick }: { on: boolean; onClick: () => void }) {
 }
 
 export function Watch() {
-  const { prefix, showOriginal } = useSource();
+  const { prefix, showOriginal, tv } = useSource();
   const { zhMap, queueZh } = useZh();
   const { id = "", source: sourceParam } = useParams();
   const [searchParams] = useSearchParams();
@@ -435,23 +435,75 @@ export function Watch() {
   const episodeIndex = episodes.findIndex((e) => e.id === activeEp);
   const previousEpisode = episodes[episodeIndex - 1];
   const nextEpisode = episodeIndex >= 0 ? episodes[episodeIndex + 1] : undefined;
+  // Off a TV the switcher sits in the player's button row, so its buttons shrink to arrows.
   const episodeControls = manyEps ? (
     <div className="episode-controls" role="group" aria-label="切換集數" onClick={(e) => e.stopPropagation()}>
       <button type="button" aria-label="上一集" disabled={!previousEpisode || cast.busy || cast.restoring}
         title={previousEpisode ? `上一集：${previousEpisode.title}` : "已是第一集"}
-        onClick={() => { if (previousEpisode) pickEpisode(previousEpisode.id); }}>◀ 上一集</button>
+        onClick={() => { if (previousEpisode) pickEpisode(previousEpisode.id); }}>{tv ? "◀ 上一集" : "◀"}</button>
       <span>{currentEp?.title}</span>
       <button type="button" aria-label="下一集" disabled={!nextEpisode || cast.busy || cast.restoring}
         title={nextEpisode ? `下一集：${nextEpisode.title}` : "已是最後一集"}
-        onClick={() => { if (nextEpisode) pickEpisode(nextEpisode.id); }}>下一集 ▶</button>
+        onClick={() => { if (nextEpisode) pickEpisode(nextEpisode.id); }}>{tv ? "下一集 ▶" : "▶"}</button>
     </div>
   ) : null;
+  const epPicker = manyEps ? (
+    <>
+      <div className="ep-label">選集</div>
+      <button
+        type="button"
+        className={`ep-auto${autoplay ? " on" : ""}`}
+        data-tv="1"
+        aria-pressed={autoplay}
+        disabled={cast.busy}
+        onClick={() => {
+          const next = !autoplay;
+          if (cast.active) void cast.autoplay(next);
+          else setAutoplay(next);
+          saveAutoplay(next);
+        }}
+      >
+        {autoplay ? "自動下一集：開" : "自動下一集：關"}
+      </button>
+      <div className="ep-rail-list" ref={epRailRef}>
+        {episodes.map((e) => {
+          const label = epLabel(e.title);
+          const local = e.playlist?.startsWith("/api/offline/media/");
+          return (
+            <button
+              key={e.id}
+              type="button"
+              className={`chip${/^\d{1,4}$/.test(label) ? "" : " wide"}${e.id === activeEp ? " on" : ""}${local ? " is-local" : ""}`}
+              aria-current={e.id === activeEp ? "step" : undefined}
+              aria-label={local ? `${e.title}（已下載）` : e.title}
+              title={local ? `${e.title}（已下載）` : e.title}
+              data-tv="1"
+              disabled={cast.busy}
+              onClick={() => pickEpisode(e.id)}
+            >
+              {label}
+            </button>
+          );
+        })}
+      </div>
+    </>
+  ) : null;
+  const offlinePanel = (
+    <OfflinePanel key={`${source}:${id}`} source={source} id={id} title={data.title} episodes={episodes} current={activeEp}
+      local={playlist.startsWith("/api/offline/media/")} onReady={downloaded} />
+  );
+  const nextBuffer = (
+    <NextEpisodeBuffer key={`${source}:${id}:${activeEp}`} enabled={autoplay}
+      url={episodes[epIds.indexOf(activeEp) + 1]?.playlist || ""}
+      title={episodes[epIds.indexOf(activeEp) + 1]?.title || ""}
+      castSession={cast.active?.session_id} qualityKey={storageKey("quality")} />
+  );
 
   return (
     <div className="watch">
       {/* Above the player: below it, the hint sat under the fold on a normal screen. */}
       <MissingEpisodes source={source} id={id} title={data.title} episodes={episodes} />
-      <div className={`watch-stage${manyEps ? " has-eps" : ""}`}>
+      <div className={`watch-stage${manyEps ? " has-eps" : ""}${tv ? "" : " side-layout"}`}>
         <div className="player-wrap">
           <div className="player-screen">
             {!cast.restoring && playlist && !episodeError ? (
@@ -471,55 +523,27 @@ export function Watch() {
               ? <button className="btn" onClick={() => recovery.stop()}>停止自動重試</button>
               : <button className="btn" onClick={() => retryEpisode()}>重試這一集</button>}</p> : null}
           </div>
-          <CastBar controller={cast} currentEpisode={currentEp?.title} currentTitle={title} />
-          <OfflinePanel key={`${source}:${id}`} source={source} id={id} title={data.title} episodes={episodes} current={activeEp}
-            local={playlist.startsWith("/api/offline/media/")} onReady={downloaded} />
-          <NextEpisodeBuffer key={`${source}:${id}:${activeEp}`} enabled={autoplay}
-            url={episodes[epIds.indexOf(activeEp) + 1]?.playlist || ""}
-            title={episodes[epIds.indexOf(activeEp) + 1]?.title || ""}
-            castSession={cast.active?.session_id} qualityKey={storageKey("quality")} />
+          {tv ? <>
+            <CastBar controller={cast} currentEpisode={currentEp?.title} currentTitle={title} />
+            {offlinePanel}
+            {nextBuffer}
+          </> : null}
         </div>
-        {manyEps ? (
-          <aside className="ep-rail" aria-label="選集">
-            <div className="ep-label">選集</div>
-            <button
-              type="button"
-              className={`ep-auto${autoplay ? " on" : ""}`}
-              data-tv="1"
-              aria-pressed={autoplay}
-              disabled={cast.busy}
-              onClick={() => {
-                const next = !autoplay;
-                if (cast.active) void cast.autoplay(next);
-                else setAutoplay(next);
-                saveAutoplay(next);
-              }}
-            >
-              {autoplay ? "自動下一集：開" : "自動下一集：關"}
-            </button>
-            <div className="ep-rail-list" ref={epRailRef}>
-              {episodes.map((e) => {
-                const label = epLabel(e.title);
-                const local = e.playlist?.startsWith("/api/offline/media/");
-                return (
-                  <button
-                    key={e.id}
-                    type="button"
-                    className={`chip${/^\d{1,4}$/.test(label) ? "" : " wide"}${e.id === activeEp ? " on" : ""}${local ? " is-local" : ""}`}
-                    aria-current={e.id === activeEp ? "step" : undefined}
-                    aria-label={local ? `${e.title}（已下載）` : e.title}
-                    title={local ? `${e.title}（已下載）` : e.title}
-                    data-tv="1"
-                    disabled={cast.busy}
-                    onClick={() => pickEpisode(e.id)}
-                  >
-                    {label}
-                  </button>
-                );
-              })}
+        {tv ? (manyEps ? <aside className="ep-rail" aria-label="選集">{epPicker}</aside> : null) : (
+          // Everything that sat under the picture moves here: beside it on a wide window, below it on a narrow one.
+          <aside className="ep-rail side-rail" aria-label={manyEps ? "選集與投放" : "投放與離線下載"}>
+            <div className="side-title">
+              <div className="side-title-text" title={title}>{title}</div>
+              {manyEps && currentEp?.title ? <div className="side-title-ep" aria-live="polite">目前播放：{currentEp.title}</div> : null}
+            </div>
+            <CastBar compact controller={cast} />
+            {manyEps ? <div className="side-eps">{epPicker}</div> : null}
+            <div className="side-extra">
+              {offlinePanel}
+              {nextBuffer}
             </div>
           </aside>
-        ) : null}
+        )}
       </div>
       <div className="meta">
         <h1>{title}</h1>

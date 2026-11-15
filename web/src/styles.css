@@ -786,3 +786,135 @@ select.field, .field {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }
+
+/* ---- Watch page off a TV: the picture, and one side column for everything that sat under it ---- */
+.watch-stage.side-layout { --ep-rail-w: clamp(248px, 28vw, 300px); }
+.watch-stage.side-layout .player-wrap {
+  --player-max: max(120px, calc(100vh - var(--bar) - 24px)); /* webOS 22 */
+  --player-max: max(120px, calc(100dvh - var(--bar) - 24px));
+  width: min(calc(100% - var(--ep-rail-w) - 12px), calc(var(--player-max) * 16 / 9));
+  margin-inline: 0;
+}
+/* The controls follow the picture's own width, not the window's. */
+.watch-stage.side-layout .player { container-type: inline-size; }
+.side-rail { gap: 10px; }
+.side-rail > * { flex: none; }
+.side-rail > * + * { border-top: 1px solid var(--line); padding-top: 10px; }
+.side-title-text {
+  font-size: 13px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.side-title-ep { margin-top: 2px; font-size: 12px; line-height: 1.4; color: var(--muted); }
+.side-rail .ep-label { margin: 0 0 6px; }
+.side-rail .ep-auto { width: 100%; margin: 0 0 8px; }
+.side-rail .ep-rail-list { padding: 2px; }
+/* The offline panel and the buffer line carry inline padding made for under the picture. */
+.side-extra > * { padding: 0 !important; }
+.side-extra { display: grid; gap: 8px; font-size: 12px; line-height: 1.5; }
+.side-extra summary { font-size: 13px; }
+.side-extra .muted { margin: 6px 0; }
+.side-extra dialog { font-size: 16px; line-height: normal; }
+.side-extra:empty { display: none; }
+
+.cast-bar.compact { background: none; font-size: 12px; }
+.side-rail > .cast-bar.compact { padding: 10px 0 0; }
+.cast-bar.compact .cast-actions { gap: 6px; }
+.cast-bar.compact .btn { padding: 6px 10px; font-size: 13px; }
+.cast-bar.compact .cast-target { flex: 1 1 96px; min-width: 0; max-width: none; padding: 6px 8px; font-size: 13px; }
+.cast-bar.compact .cast-session { margin-top: 6px; }
+.cast-bar.compact .cast-session .btn { padding: 4px 9px; font-size: 12px; }
+.cast-bar.compact > p { margin: 6px 0 0; }
+.cast-bar.compact .cast-status { margin-top: 6px; font-size: 12px; }
+.cast-bar.compact details { margin-top: 6px; }
+.cast-bar.compact summary { font-size: 12px; color: var(--muted); }
+.cast-bar.compact details p { margin: 6px 0; line-height: 1.5; }
+.cast-bar.compact details .field { box-sizing: border-box; width: 100%; margin: 2px 0 6px; }
+
+/* Two rows over the picture: the bar, then one line of buttons. */
+.controls.compact { padding-top: 6px; padding-bottom: 8px; } /* the sides keep the notch-aware padding above */
+.ctrl-row.compact { flex-wrap: nowrap; gap: 4px; margin-top: 2px; }
+.ctrl-row.compact > *, .ctrl-row.compact .fs-col > * { flex-shrink: 0; }
+.ctrl-row.compact .spacer { flex: 1 1 0; min-width: 0; }
+.ctrl-row.compact button { padding: 4px 6px; min-width: 30px; }
+.ctrl-row.compact .times { font-size: 12px; }
+.ctrl-row.compact select, .ctrl-row.compact .field { padding: 3px 6px; font-size: 12px; border-radius: 8px; }
+.ctrl-row.compact .quality-status { font-size: 12px; }
+.ctrl-row.compact .vol { gap: 2px; }
+.ctrl-row.compact .vol input[type="range"] { width: 80px; }
+.ctrl-row.compact .fs-col { gap: 0; }
+.ctrl-row.compact .fs-col button { min-width: 0; padding: 4px 7px; font-size: 12px; }
+.ctrl-row.compact .episode-controls { margin: 0 0 0 4px; gap: 2px; font-size: 12px; }
+.ctrl-row.compact .episode-controls button { padding: 2px 8px; min-width: 28px; border-radius: 6px; }
+.ctrl-row.compact .episode-controls span { max-width: 7em; }
+@container (max-width: 799px) {
+  .ctrl-row.compact .fs-col .lbl { display: none; }
+  .ctrl-row.compact .fs-col .ico { display: inline; font-size: 16px; }
+  .ctrl-row.compact .vol .times { display: none; }
+  .ctrl-row.compact .vol input[type="range"] { width: 64px; }
+}
+@container (max-width: 600px) {
+  .ctrl-row.compact .episode-controls span { display: none; }
+  .ctrl-row.compact .vol input[type="range"] { width: 48px; }
+}
+@container (max-width: 540px) {
+  .ctrl-row.compact .vol input[type="range"] { display: none; }
+}
+@container (max-width: 440px) {
+  .ctrl-row.compact { gap: 2px; }
+  .ctrl-row.compact button { min-width: 26px; padding: 4px 3px; }
+  .ctrl-row.compact .times .dur { display: none; }
+  .ctrl-row.compact select, .ctrl-row.compact .field { max-width: 84px; padding: 3px 4px; appearance: none; text-align: center; text-align-last: center; }
+  .ctrl-row.compact .fs-col button { padding: 4px 3px; }
+  .ctrl-row.compact .episode-controls { margin-left: 2px; }
+  .ctrl-row.compact .episode-controls button { min-width: 26px; padding: 2px 6px; }
+}
+@container (max-width: 340px) {
+  .ctrl-row.compact select, .ctrl-row.compact .field { max-width: 60px; }
+}
+@container (max-width: 300px) {
+  .ctrl-row.compact .times { display: none; }
+}
+
+/* Beside the picture only where the window is wide enough for both; a narrower one keeps the picture full width. */
+@media (min-width: 1181px) {
+  /* As tall as the picture: with no height of its own the column takes the row's, and scrolls what does not fit. */
+  .watch-stage.side-layout .ep-rail.side-rail {
+    height: auto; position: static; align-self: stretch;
+    contain: size; overflow: hidden auto;
+    padding: 10px;
+  }
+  .side-layout .side-eps .ep-rail-list { max-height: min(46dvh, 360px); }
+}
+@media (max-width: 1180px) {
+  .watch-stage.side-layout { flex-direction: column; align-items: center; }
+  .side-layout .ep-rail-list {
+    grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); overflow-y: auto;
+    max-height: min(24vh, 180px); /* webOS 22 */
+    max-height: min(24dvh, 180px);
+  }
+  .watch-stage.side-layout .player-wrap {
+    --player-max: max(100px, calc(100vh - var(--bar) - 110px)); /* webOS 22 */
+    --player-max: max(100px, calc(100dvh - var(--bar) - 110px));
+    width: min(100%, calc(var(--player-max) * 16 / 9));
+  }
+  .watch-stage.side-layout .ep-rail.side-rail { flex: none; width: 100%; max-height: none; overflow: visible; }
+  .side-title { display: none; }
+  .side-title + .cast-bar.compact { padding-top: 0; border-top: 0; }
+}
+
+/* ---- Top bar: one line at every width. The back button and the version tag give way before the name wraps. ---- */
+.brand, .nav a, .nav .ghost { white-space: nowrap; }
+.search { min-width: 0; }
+@media (max-width: 1180px) {
+  .topbar { gap: 10px; }
+  .topbar .src-select > .hide-sm, .back .hide-sm { display: none; }
+  .nav { gap: 2px; }
+  .nav a, .nav .ghost { padding-left: 8px; padding-right: 8px; }
+}
+@media (max-width: 860px) {
+  .brand-wrap:has(.back) .brand-version { display: none; }
+}
+@media (max-width: 480px) {
+  .brand-wrap:has(.back) .brand-name { display: none; }
+  .nav a.resume { padding-left: 6px; padding-right: 6px; }
+}

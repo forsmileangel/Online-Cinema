@@ -16,6 +16,15 @@ export function TopBar() {
   const { source, setSource, sources, prefix, tv, showOriginal, setShowOriginal } = useSource();
   const pageSource = usePageSource();
 
+  const atHome = /^\/(tv\/?)?$/.test(loc.pathname);
+
+  /** The page before this one; the home page when this is the first page opened (a bookmark, a shared link). */
+  function goBack() {
+    const opened = (window.history.state as { idx?: number } | null)?.idx ?? 0;
+    if (opened > 0) nav(-1);
+    else nav(prefix || "/");
+  }
+
   // The box shows what the current results are for, also after Back/Forward.
   useEffect(() => {
     if (onSearchPage) setQ(urlQ);
@@ -50,11 +59,19 @@ export function TopBar() {
 
   return (
     <header className="topbar">
-      <NavLink to={prefix || "/"} className="brand">
-        <span className="brand-mark" />
-        {APP.name}
-        <span className="brand-version" title="目前執行的版本">V{__APP_VERSION__}</span>
-      </NavLink>
+      <div className="brand-wrap">
+        {/* An installed app window has no Back button of its own; a TV has the remote's. */}
+        {atHome || tv ? null : (
+          <button type="button" className="back" onClick={goBack} aria-label="返回上一頁" title="返回上一頁">
+            <span aria-hidden>←</span><span className="hide-sm"> 返回</span>
+          </button>
+        )}
+        <NavLink to={prefix || "/"} className="brand">
+          <span className="brand-mark" />
+          {APP.name}
+          <span className="brand-version" title="目前執行的版本">V{__APP_VERSION__}</span>
+        </NavLink>
+      </div>
       <form className="search" role="search" onSubmit={onSearch}>
         <input
           value={q}

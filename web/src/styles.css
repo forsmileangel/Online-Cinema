@@ -67,6 +67,12 @@ button { cursor: pointer; }
   box-shadow: 0 0 0 3px rgba(128, 128, 128, 0.22); /* webOS 22 */
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent);
 }
+.brand-wrap { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.back {
+  border: 1px solid var(--line); background: var(--bg-2); color: var(--text);
+  border-radius: 999px; padding: 6px 12px; font-size: 14px; white-space: nowrap; cursor: pointer;
+}
+.back:hover { background: var(--card); }
 .brand-version {
   font-size: 11px; font-weight: 500; letter-spacing: 0; color: var(--muted);
   border: 1px solid var(--line); border-radius: 999px; padding: 1px 7px; white-space: nowrap;
@@ -499,7 +505,10 @@ select.field, .field {
 @media (max-width: 720px) {
   :root { --bar: 104px; }
   .topbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; padding: 10px 14px; }
-  .brand { grid-column: 1; grid-row: 1; white-space: nowrap; }
+  .brand-wrap { grid-column: 1; grid-row: 1; gap: 6px; }
+  .brand { white-space: nowrap; }
+  .back { padding: 6px 10px; }
+  .back .hide-sm { display: none; }
   .nav { grid-column: 2; grid-row: 1; gap: 0; white-space: nowrap; }
   .nav a, .nav .ghost { padding: 6px 7px; }
   .search { grid-column: 1; grid-row: 2; min-width: 0; max-width: none; }
@@ -754,7 +763,7 @@ select.field, .field {
 
 /* Fingers: every control is at least 44 x 44 px where the pointer is coarse. */
 @media (pointer: coarse) {
-  .btn, .chip, .nav a, .nav .ghost, .lib-tabs a, .ep-auto, button.chip, select.field, .src-select select { min-height: 44px; }
+  .btn, .chip, .back, .nav a, .nav .ghost, .lib-tabs a, .ep-auto, button.chip, select.field, .src-select select { min-height: 44px; }
   .chip { min-width: 44px; }
   .chip, .ep-rail .chip { display: inline-flex; align-items: center; justify-content: center; }
   .nav a, .nav .ghost { display: inline-flex; align-items: center; }

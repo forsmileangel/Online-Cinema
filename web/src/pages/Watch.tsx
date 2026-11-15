@@ -424,6 +424,7 @@ export function Watch() {
           && !prefix && err.includes("「設定」") && (
           <Link className="btn alt" data-tv="1" to="/settings">前往設定登入</Link>
         )}
+        <button className="btn alt" type="button" data-tv="1" onClick={() => window.history.back()}>返回上一頁</button>
         <Link className="btn alt" data-tv="1" to={prefix || "/"}>返回首頁</Link>
       </div>
     </div>

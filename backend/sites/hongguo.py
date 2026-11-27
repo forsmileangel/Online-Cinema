@@ -33,7 +33,11 @@ HOSTS = {"hongguoapp.cn", "www.hongguoapp.cn"}
 COVER_ROOTS = ("hongguoapp.cn", "picbf.com", "bfvp26.com", "bfzypic.com", "bfzy.tv",
                "hongniuzyimage.com", "image.tmdb.org", "wangwangzyimg.com")
 DETAIL_RE = re.compile(r"/voddetail/(\d+)\.html")
-PLAY_RE = re.compile(r"/vodplay/(\d+)-1-(\d+)\.html")
+# /vodplay/{id}-{line}-{episode}.html: some videos play only on a later line (sid).
+PLAY_RE = re.compile(r"/vodplay/(\d+)-(\d+)-(\d+)\.html")
+# Player pages asked for on lines other than 1 (which is fetched alongside the detail
+# page) when a line's player names no stream.
+LINE_TRIES = 2
 TYPE_ID = "51"
 CLASSES = {
     "gudian": ("古装", "古裝"),
@@ -430,17 +434,103 @@ def search(query: str, page: int = 1) -> Listing:
     return Listing(items=items, page=page, has_next=page < pages, title=q, pages=pages if pages > 1 else None)
 
 
-def _detail_episodes(html: str, video_id: str) -> list[str]:
-    found: list[str] = []
-    seen: set[str] = set()
-    for vid, nid in PLAY_RE.findall(html or ""):
-        if vid != video_id or nid in seen:
+def _lines_from(text: str, video_id: str) -> dict[str, list[str]]:
+    found: dict[str, list[str]] = {}
+    seen: set[tuple[str, str]] = set()
+    for vid, sid, nid in PLAY_RE.findall(text or ""):
+        if vid != video_id or (sid, nid) in seen:
             continue
-        seen.add(nid)
-        found.append(nid)
-        if len(found) >= 200:
+        if sid not in found and len(found) >= 20:
+            continue
+        seen.add((sid, nid))
+        found.setdefault(sid, []).append(nid)
+        if len(seen) >= 4000:
             break
-    return sorted(found, key=lambda x: int(x) if x.isdigit() else 0)
+    # Sorted before the 200-episode cut, so a page listing late episodes first keeps episode 1.
+    return {sid: sorted(nids, key=int)[:200] for sid, nids in sorted(found.items(), key=lambda kv: int(kv[0]))}
+
+
+def _detail_lines(html: str, video_id: str) -> dict[str, list[str]]:
+    """Episodes per play line, in ascending line order, from the page's own links.
+
+    Only links and data-href entries count: the canonical <link> and the JSON-LD name
+    line 1 even on videos whose page lists no line 1 at all.
+    """
+    soup = BeautifulSoup(html or "", "html.parser")
+    refs = [el.get("href") or "" for el in soup.find_all("a", href=True)]
+    refs += [el.get("data-href") or "" for el in soup.find_all(attrs={"data-href": True})]
+    return _lines_from("\n".join(refs), video_id) or _lines_from(html, video_id)
+
+
+def _line_order(lines: dict[str, list[str]], want: str) -> list[str]:
+    """Lines to try: those listing the wanted episode, in ascending line order."""
+    having = [sid for sid, nids in lines.items() if want in nids]
+    return having or list(lines) or ["1"]
+
+
+def _pick_line(video_id: str, want: str, order: list[str], first_sid: str, first) -> tuple[str, str]:
+    """The first line in `order` whose player names a stream, with its player page.
+
+    `first` is line `first_sid`'s player page, already asked for; every other line costs
+    one request, at most LINE_TRIES of them. When no line names a stream the first page
+    fetched is kept, so the answer is the same as before lines were tried.
+    """
+    tried: list[tuple[str, str]] = []
+    error: Exception | None = None
+    others = 0
+    for sid in order:
+        if sid != first_sid:
+            if others >= LINE_TRIES:
+                break
+            others += 1
+        try:
+            html = first.result() if sid == first_sid else _get(f"/vodplay/{video_id}-{sid}-{want}.html")
+        except SiteBusy:
+            raise
+        except Exception as e:
+            error = error or e
+            continue
+        if _play_url(_player_data(html)):
+            return sid, html
+        tried.append((sid, html))
+    if tried:
+        return tried[0]
+    if error:
+        raise error
+    raise UnsafeURL("stream not found")
+
+
+# The line a video last played on, so changing episode stays on the same line (lines
+# can carry different cuts). Kept in memory only: after a restart the line is picked again.
+LINE_TTL = 6 * 3600
+LINE_KEEP = 500
+_line_lock = threading.Lock()
+_line_kept: dict[str, tuple[float, str]] = {}
+
+
+def _kept_line(video_id: str) -> str | None:
+    with _line_lock:
+        kept = _line_kept.get(video_id)
+        if kept and kept[0] > time.monotonic():
+            return kept[1]
+        _line_kept.pop(video_id, None)
+        return None
+
+
+def _keep_line(video_id: str, sid: str) -> None:
+    now = time.monotonic()
+    with _line_lock:
+        _line_kept.pop(video_id, None)  # Re-inserted last: the oldest use goes first.
+        for key in [key for key, (until, _) in _line_kept.items() if until <= now]:
+            del _line_kept[key]
+        while len(_line_kept) >= LINE_KEEP:
+            del _line_kept[next(iter(_line_kept))]
+        _line_kept[video_id] = (now + LINE_TTL, sid)
+
+
+def _forget_line(video_id: str) -> None:
+    with _line_lock:
+        _line_kept.pop(video_id, None)
 
 
 def _tags_from_class(raw: str) -> list[Tag]:
@@ -466,22 +556,36 @@ def _tags_from_class(raw: str) -> list[Tag]:
 def fetch_video(video_id: str, ep: str | None = None) -> VideoDetail:
     video_id = safe_video_id(video_id)
     want = _safe_ep(ep) or "1"
-    play_path = f"/vodplay/{video_id}-1-{want}.html"
     detail_html = ""
     play_html = ""
+    kept = _kept_line(video_id)
+    # The line this video played on before, else line 1 (where most videos play): its
+    # player page is asked for alongside the detail page.
+    first_sid = kept or "1"
     f_detail = pools.io.submit(_get, f"/voddetail/{video_id}.html")
-    f_play = pools.io.submit(_get, play_path)
+    f_play = pools.io.submit(_get, f"/vodplay/{video_id}-{first_sid}-{want}.html")
     try:
         detail_html = f_detail.result()
     except Exception:
         detail_html = ""
-    play_html = f_play.result()
+    lines = _detail_lines(detail_html, video_id)
+    if kept and lines and kept not in lines:
+        _forget_line(video_id)  # The page no longer lists that line.
+        kept = None
+    # A kept line is the only one tried: an episode it lacks fails rather than playing
+    # the same number from a line that may carry a different cut.
+    order = [kept] if kept else _line_order(lines, want)
+    if first_sid not in order:
+        f_play.cancel()
+    sid, play_html = _pick_line(video_id, want, order, first_sid, f_play)
+    if not detail_html:
+        lines = _detail_lines(play_html, video_id)
     data = _player_data(play_html)
     src = _play_url(data)
     nxt = (data.get("url_next") or "").replace("\\/", "/").strip()
     if nxt and not nxt.startswith("https://"):
         nxt = ""
-    ep_ids = _detail_episodes(detail_html or play_html, video_id)
+    ep_ids = list(lines.get(sid, []))
     if want not in ep_ids:
         ep_ids = sorted(set(ep_ids + [want]), key=lambda x: int(x) if x.isdigit() else 0)
     if not ep_ids:
@@ -504,6 +608,8 @@ def fetch_video(video_id: str, ep: str | None = None) -> VideoDetail:
         master = next((e.playlist for e in episodes if e.playlist), "")
     if not master:
         raise UnsafeURL("stream not found")
+    if src:
+        _keep_line(video_id, sid)
     vod = data.get("vod_data") if isinstance(data.get("vod_data"), dict) else {}
     soup = BeautifulSoup(detail_html or play_html, "html.parser")
     title_el = soup.select_one("h2.hl-dc-title, h1, .hg-title")

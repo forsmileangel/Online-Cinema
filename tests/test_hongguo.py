@@ -1,4 +1,5 @@
 import unittest
+from concurrent.futures import Future
 from pathlib import Path
 from unittest.mock import patch
 
@@ -16,6 +17,8 @@ class HongguoTests(unittest.TestCase):
     def setUp(self):
         hongguo._search_kept.clear()
         self.addCleanup(hongguo._search_kept.clear)
+        hongguo._line_kept.clear()
+        self.addCleanup(hongguo._line_kept.clear)
 
     def test_source_is_registered(self):
         ids = {s["id"] for s in available()}
@@ -72,6 +75,161 @@ class HongguoTests(unittest.TestCase):
         ):
             hongguo.fetch_video("3490", ep="5")
         self.assertIn("/vodplay/3490-1-5.html", seen)
+
+    def _fetch_lines(self, detail: str, players: dict[str, str], ep: str | None = None, seen: list | None = None):
+        seen = [] if seen is None else seen
+
+        def fake_get(path: str) -> str:
+            seen.append(path)
+            if path.startswith("/voddetail/"):
+                return detail
+            _, line, nid = path.split("-")
+            name = players.get(f"{line}-{nid.split('.')[0]}") or players.get(line)
+            if not name:
+                raise AssertionError(path)
+            return load(name)
+
+        with patch.object(hongguo, "_get", side_effect=fake_get), patch.object(
+            hongguo, "proxied_media", side_effect=lambda u: "/api/hls?u=" + u
+        ):
+            return hongguo.fetch_video("4242", ep=ep), seen
+
+    def test_empty_line_one_falls_back_to_the_next_line(self):
+        detail, seen = self._fetch_lines(
+            load("hongguo_detail_lines.html"), {"1": "hongguo_play_empty.html", "2": "hongguo_play_line2.html"}
+        )
+        self.assertEqual([e.id for e in detail.episodes], ["1", "2", "3"])
+        self.assertIn("v.fengbao8.com/video/a/", detail.playlist)
+        self.assertIn("v.fengbao8.com/video/b/", detail.episodes[1].playlist)
+        self.assertEqual(detail.episodes[2].playlist, "")
+        self.assertEqual(sorted(seen), ["/voddetail/4242.html", "/vodplay/4242-1-1.html", "/vodplay/4242-2-1.html"])
+
+    def test_line_the_page_does_not_list_is_not_played(self):
+        # The site's page may name line 1 only in its canonical link; its list is on line 2.
+        page = load("hongguo_detail_lines.html").replace('<a href="/vodplay/4242-1-1.html">全集</a>', "")
+        page = page.replace('href="/vodplay/4242-1-1.html">立即播放', 'href="/vodplay/4242-2-1.html">立即播放')
+        futures = {}
+
+        class Lazy(Future):
+            # Runs on result(), so a request that is cancelled first is never made.
+            def __init__(self, fn, path):
+                super().__init__()
+                self.run = lambda: fn(path)
+
+            def result(self, timeout=None):
+                if not self.done():
+                    try:
+                        self.set_result(self.run())
+                    except Exception as e:
+                        self.set_exception(e)
+                return super().result(timeout)
+
+        def submit(fn, path):
+            futures[path] = Lazy(fn, path)
+            return futures[path]
+
+        with patch.object(hongguo.pools.io, "submit", side_effect=submit):
+            detail, seen = self._fetch_lines(page, {"1": "hongguo_play.html", "2": "hongguo_play_line2.html"}, ep="2")
+        self.assertEqual([e.id for e in detail.episodes], ["1", "2", "3"])
+        self.assertIn("v.fengbao8.com", detail.playlist)
+        self.assertIn("/vodplay/4242-2-2.html", seen)
+        self.assertTrue(futures["/vodplay/4242-1-2.html"].cancelled())
+        self.assertNotIn("/vodplay/4242-1-2.html", seen)
+
+    def test_changing_episode_stays_on_the_line_picked_first(self):
+        # Both lines list episodes 1-2; line 1 has no stream for episode 1 only.
+        page = "".join(f'<a href="/vodplay/4242-{sid}-{nid}.html">{nid}</a>' for sid in (1, 2) for nid in (1, 2))
+        players = {"1-1": "hongguo_play_empty.html", "1-2": "hongguo_play.html", "2": "hongguo_play_line2.html"}
+        first, _ = self._fetch_lines(page, players, ep="1")
+        self.assertIn("v.fengbao8.com", first.playlist)
+        seen = []
+        second, _ = self._fetch_lines(page, players, ep="2", seen=seen)
+        self.assertIn("v.fengbao8.com", second.playlist)
+        self.assertEqual([e.id for e in second.episodes], ["1", "2"])
+        # The kept line's player is asked for alongside the detail page; line 1 is not asked.
+        self.assertEqual(sorted(seen), ["/voddetail/4242.html", "/vodplay/4242-2-2.html"])
+
+    def test_kept_line_without_a_stream_fails_on_that_line(self):
+        page = "".join(f'<a href="/vodplay/4242-{sid}-{nid}.html">{nid}</a>' for sid in (1, 2) for nid in (1, 2))
+        players = {"1-1": "hongguo_play_empty.html", "1-2": "hongguo_play.html",
+                   "2-1": "hongguo_play_line2.html", "2-2": "hongguo_play_empty.html"}
+        self._fetch_lines(page, players, ep="1")
+        self.assertEqual(hongguo._kept_line("4242"), "2")
+        seen = []
+        with self.assertRaisesRegex(hongguo.UnsafeURL, "stream not found"):
+            self._fetch_lines(page, players, ep="2", seen=seen)
+        self.assertNotIn("/vodplay/4242-1-2.html", seen)
+        self.assertEqual(hongguo._kept_line("4242"), "2")
+
+    def test_kept_line_the_page_dropped_is_picked_again(self):
+        hongguo._keep_line("4242", "3")
+        detail, seen = self._fetch_lines(
+            load("hongguo_detail_lines.html"), {"1": "hongguo_play.html", "3": "hongguo_play_line2.html"}
+        )
+        self.assertIn("s2.bfllvip.com", detail.playlist)
+        self.assertEqual(hongguo._kept_line("4242"), "1")
+        self.assertLessEqual(len(seen), 2 + hongguo.LINE_TRIES)
+
+    def test_kept_lines_expire_and_are_bounded(self):
+        with patch.object(hongguo, "LINE_KEEP", 3):
+            for vid in ("1", "2", "3"):
+                hongguo._keep_line(vid, "2")
+            hongguo._keep_line("1", "2")  # Used again: now the newest.
+            hongguo._keep_line("4", "2")
+            self.assertEqual(list(hongguo._line_kept), ["3", "1", "4"])
+            self.assertEqual(hongguo._kept_line("1"), "2")
+            past = hongguo.time.monotonic() - 1
+            hongguo._line_kept["1"] = (past, "2")
+            hongguo._line_kept["3"] = (past, "2")
+            self.assertIsNone(hongguo._kept_line("1"))
+            self.assertNotIn("1", hongguo._line_kept)
+            hongguo._keep_line("5", "1")  # Expired entries are dropped before the bound applies.
+            self.assertEqual(list(hongguo._line_kept), ["4", "5"])
+
+    def test_episode_cut_keeps_the_lowest_episodes(self):
+        html = "".join(f'<a href="/vodplay/7-1-{nid}.html">{nid}</a>' for nid in range(300, 0, -1))
+        self.assertEqual(hongguo._detail_lines(html, "7")["1"], [str(n) for n in range(1, 201)])
+
+    def test_line_one_that_plays_is_kept(self):
+        # Chosen trade-off: a playable line 1 wins even when it lists only one "全集"
+        # entry and a later line lists every episode (the behaviour before lines existed).
+        detail, seen = self._fetch_lines(
+            load("hongguo_detail_lines.html"), {"1": "hongguo_play.html", "2": "hongguo_play_line2.html"}
+        )
+        self.assertEqual([e.id for e in detail.episodes], ["1"])
+        self.assertIn("s2.bfllvip.com", detail.playlist)
+        self.assertEqual(sorted(seen), ["/voddetail/4242.html", "/vodplay/4242-1-1.html"])
+
+    def test_no_line_with_a_stream_is_still_refused(self):
+        page = "".join(f'<a href="/vodplay/4242-{sid}-1.html">1</a>' for sid in range(1, 6))
+        players = {str(sid): "hongguo_play_empty.html" for sid in range(1, 6)}
+        seen = []
+        with self.assertRaisesRegex(hongguo.UnsafeURL, "stream not found"):
+            self._fetch_lines(page, players, seen=seen)
+        # Line 1 with the detail page, then at most LINE_TRIES more lines.
+        self.assertEqual(len(seen), 2 + hongguo.LINE_TRIES)
+        self.assertNotIn("/vodplay/4242-5-1.html", seen)
+
+    def test_site_busy_on_a_later_line_is_not_hidden(self):
+        def fake_get(path: str) -> str:
+            if path.startswith("/voddetail/"):
+                return load("hongguo_detail_lines.html")
+            if "-2-" in path:
+                raise hongguo.SiteBusy("紅果短劇")
+            return load("hongguo_play_empty.html")
+
+        with patch.object(hongguo, "_get", side_effect=fake_get):
+            with self.assertRaises(hongguo.SiteBusy):
+                hongguo.fetch_video("4242")
+
+    def test_detail_lines_ignore_canonical_and_json_ld(self):
+        html = ('<link rel="canonical" href="https://www.hongguoapp.cn/vodplay/7-1-1.html" />'
+                '<script>{"contentUrl": "/vodplay/7-1-1.html"}</script>'
+                '<li data-href="/vodplay/7-3-1.html"></li><a href="/vodplay/7-2-2.html">2</a>'
+                '<a href="/vodplay/7-2-1.html">1</a><a href="/vodplay/8-2-9.html">other</a>')
+        self.assertEqual(hongguo._detail_lines(html, "7"), {"2": ["1", "2"], "3": ["1"]})
+        # A page with no such links still falls back to any mention of the video.
+        self.assertEqual(hongguo._detail_lines('<script>"/vodplay/7-1-4.html"</script>', "7"), {"1": ["4"]})
 
     def test_pages_from_tips(self):
         html = '<ul class="hl-page-wrap"><li class="hl-page-tips"><a>1 / 907</a></li></ul>'

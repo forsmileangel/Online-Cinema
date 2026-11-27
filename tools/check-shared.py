@@ -11,7 +11,9 @@ import shutil
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parents[1]
-SIBLINGS = {"MidnightCinema": "Online Cinema", "Online Cinema": "MidnightCinema"}
+# Folder names differ between the machines that hold these two repositories.
+SIBLINGS = {"MidnightCinema": "Online Cinema", "Online Cinema": "MidnightCinema",
+            "Midnight-Cinema": "Online-Cinema", "Online-Cinema": "Midnight-Cinema"}
 
 # Backend modules and tests with no site-specific line in them.
 SHARED_FILES = [

@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from functools import wraps
 from urllib.parse import parse_qs, urlparse, urlencode, urlunparse
 
-from . import db, dlna, hls_proxy, lan, pools, read_ahead
+from . import db, dlna, hls_proxy, lan, pools, read_ahead, travel
 from .settings import PORT
 
 _lock = threading.RLock()
@@ -81,6 +81,10 @@ def discover(timeout: float = 6) -> list[dict]:
         found = {}
         for cast in chromecasts:
             uuid = str(cast.uuid)
+            if not travel.allowed(uuid):
+                # Another room's receiver in travel mode: never kept, connected to or listed.
+                cast.socket_client.disconnect()
+                continue
             old = _casts.get(uuid)
             if old is not None and _reusable_cast(old):
                 # Discovery objects have not started their socket thread.
@@ -94,7 +98,8 @@ def discover(timeout: float = 6) -> list[dict]:
             _serialize_cast_writes(cast)
             found[uuid] = cast
         for renderer in renderers.result():
-            found[renderer.uuid] = renderer
+            if travel.allowed(renderer.uuid):
+                found[renderer.uuid] = renderer
         # Do not disconnect the active receiver when rescanning the device menu.
         for uuid, cast in _casts.items():
             if uuid not in found and uuid not in _active and not isinstance(cast, dlna.Renderer):
@@ -144,6 +149,7 @@ def selected_uuid() -> str:
 
 
 def select(uuid: str) -> None:
+    travel.check(uuid)
     with _lock:
         from . import cast_devices
         if not cast_devices.available(uuid):
@@ -163,6 +169,8 @@ def _cast(uuid: str = "", deadline: float | None = None):
     uuid = uuid or selected_uuid()
     if not uuid:
         raise RuntimeError("請先選一台電視")
+    # Every command to a receiver (play, control, status, reconnect) reaches it through here.
+    travel.check(uuid)
     deadline = deadline if deadline is not None else time.monotonic() + 20
     if not _lock.acquire(timeout=_remaining(deadline, "等待裝置搜尋")):
         raise TimeoutError("裝置搜尋尚未結束，請稍後重試")

@@ -9,7 +9,7 @@ import time
 import uuid as uuid_module
 from urllib.parse import parse_qs, urlparse
 
-from . import cast, cast_quality, catalog, db, hls_proxy, sites, next_buffer, offline, read_ahead
+from . import cast, cast_quality, catalog, db, hls_proxy, sites, next_buffer, offline, read_ahead, travel
 from .security import SiteBusy, assert_hls_url, safe_video_id
 
 SERIES_SOURCES = {"hongguo", "chinaq", "gimy", "dramaq", "mmov", "mvffm"}
@@ -408,6 +408,7 @@ def start(body: dict):
         catalog.normalize_source(body["source"])
     if body.get("video_id"):
         safe_video_id(body["video_id"])
+    travel.check(body["uuid"])  # Before the TV's running session is replaced.
     session = PlaybackSession(body)
     with _lock:
         previous = _sessions.get(session.uuid)
@@ -424,6 +425,8 @@ def get(uuid: str):
     with _lock:
         session = _sessions.get(uuid)
         if not session:
+            if not travel.allowed(uuid):
+                return None  # Travel mode never takes back another room's TV; its record is kept for later.
             saved = db.get_setting("cast_session:" + uuid, "")
             if not saved:
                 return None

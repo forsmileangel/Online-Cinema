@@ -10,7 +10,7 @@ import sys
 import threading
 import time
 
-from . import db, dlna, lan
+from . import db, dlna, lan, travel
 
 _lock = threading.RLock()
 
@@ -63,7 +63,7 @@ def remember(devices):
             mac = old.get("mac", "") or learn_mac(device["host"])
             saved[device["uuid"]] = {**old, **device, "mac": mac}
         db.set_setting("known_cast_devices", json.dumps(saved, ensure_ascii=False))
-        return [{**d, "online": key in online, "can_wake": d.get("kind") == "dlna" and bool(d.get("mac")) and not d.get("manual_power_on", False)} for key, d in saved.items()]
+        return travel.visible([{**d, "online": key in online, "can_wake": d.get("kind") == "dlna" and bool(d.get("mac")) and not d.get("manual_power_on", False)} for key, d in saved.items()])
 
 
 def configure(uuid, mac):
@@ -82,6 +82,7 @@ def magic_packet(mac):
 
 def wake_and_wait(uuid, valid, timeout=60):
     from . import cast
+    travel.check(uuid)  # A magic packet wakes whichever TV owns that MAC, in any room.
     device = known(uuid)
     if device and device.get("manual_power_on"):
         raise ValueError("這台電視需手動開機。請先用遙控器開機，再按「掃描電視」後投放。")

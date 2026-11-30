@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from backend import cast, cast_devices, cast_session, db, main
+from backend import cast, cast_devices, cast_session, db, main, travel
 from backend.models import Episode, VideoDetail
 
 
@@ -18,6 +18,10 @@ class SessionTests(unittest.TestCase):
         save = patch.object(db, "set_setting")
         save.start()
         self.addCleanup(save.stop)
+        # Travel mode off, without reading the real settings database.
+        off = patch.object(travel, "enabled", return_value=False)
+        off.start()
+        self.addCleanup(off.stop)
 
     def session(self):
         session = cast_session.PlaybackSession(dict(uuid="tv", source="hongguo", video_id="123", episode_id="1", autoplay_next=True))

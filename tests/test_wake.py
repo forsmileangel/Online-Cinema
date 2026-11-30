@@ -2,7 +2,7 @@ import time
 import unittest
 from unittest.mock import MagicMock, Mock, patch
 
-from backend import cast, cast_devices, dlna, read_ahead
+from backend import cast, cast_devices, dlna, read_ahead, travel
 
 LG = "dlna:lg-uuid"
 RECORD = dict(uuid=LG, name="[LG] webOS TV", host="192.168.1.13", kind="dlna", mac="10:20:30:40:50:60")
@@ -17,7 +17,8 @@ class WakeTests(unittest.TestCase):
         self.sock = MagicMock()
         for target, name, value in ((cast_devices, "known", Mock(return_value=dict(RECORD))),
                                     (cast_devices.socket, "socket", Mock(return_value=self.sock)),
-                                    (cast, "adopt", Mock()), (cast, "discover", Mock(side_effect=AssertionError("no full scan")))):
+                                    (cast, "adopt", Mock()), (cast, "discover", Mock(side_effect=AssertionError("no full scan"))),
+                                    (travel, "enabled", Mock(return_value=False))):  # Travel mode off, without reading the real settings database.
             p = patch.object(target, name, value); p.start(); self.addCleanup(p.stop)
         p = patch("ifaddr.get_adapters", return_value=[]); p.start(); self.addCleanup(p.stop)
 

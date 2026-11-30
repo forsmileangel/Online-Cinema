@@ -3,7 +3,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from backend import cast, cast_devices, dlna
+from backend import cast, cast_devices, dlna, travel
 
 
 def receiver(uuid="tv", *, stopped=False):
@@ -22,6 +22,10 @@ class StandbyTests(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         p = patch.object(cast_devices, "remember", side_effect=lambda devices: devices)
+        p.start()
+        self.addCleanup(p.stop)
+        # Travel mode off, without reading the real settings database.
+        p = patch.object(travel, "enabled", return_value=False)
         p.start()
         self.addCleanup(p.stop)
 

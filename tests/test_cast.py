@@ -3,7 +3,7 @@ import threading
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from backend import cast, dlna
+from backend import cast, dlna, travel
 
 
 def state(**overrides):
@@ -14,6 +14,10 @@ def state(**overrides):
 
 class CastTests(unittest.TestCase):
     def setUp(self):
+        # Travel mode off, without reading the real settings database.
+        off = patch.object(travel, "enabled", return_value=False)
+        off.start()
+        self.addCleanup(off.stop)
         registry = patch("backend.cast_devices.remember", side_effect=lambda devices: devices)
         registry.start()
         self.addCleanup(registry.stop)

@@ -33,6 +33,31 @@ Chromecast／Nest Hub 投放時會自動檢查連線、重新搜尋失效連線�
 
 投放音量：Chromecast／Nest Hub 支援時，網頁會顯示接收端實際音量並提供滑桿、靜音。若裝置回報固定音量，改控制當前影片的串流音量，電視本身的喇叭音量仍由遙控器控制；不支援時會顯示提示。投放時畫質顯示為狀態（例如「最高 720p」或「投放自動」）；本機播放只有來源提供多種畫質時才顯示畫質選單。
 
+## 旅遊模式
+
+住旅館時投放到房間電視用。旅館網路上常同時有其他房間的同型號電視，連名稱都一樣（例如兩台都叫「[TV] Samsung 7 Series (50)」），投錯會送到別的房客的電視上；而投放需要伺服器監聽區網，在公用網路上同網路的人也連得到這台電腦。旅遊模式開啟後：
+
+- 掃描電視、投放列與所有投放操作只認指定的那一台（用 uuid 辨識，不看名稱），DLNA 與 Chromecast 都一樣。其他電視不列出；對它們開始投放、喚醒、控制，以及服務重啟後接回投放工作階段，一律拒絕並說明原因。還沒指定電視時清單是空的。
+- Windows 防火牆加一條封鎖規則 `OnlineCinema-TravelMode-TCP6970`：TCP 6970 只讓指定電視的 IP 連入，其他 IPv4 位址一律擋下。這台電腦自己（`127.0.0.1`）照常使用。
+- 網頁介面與 API 不變；旅遊模式關閉時，一切和原本相同。
+
+在專案目錄用本 repo 的 Python 執行：
+
+```
+.venv\Scripts\python.exe tools\travel-mode.py scan          列出區網上所有投放裝置（名稱、IP、uuid、類型），不受旅遊模式過濾
+.venv\Scripts\python.exe tools\travel-mode.py on <uuid>     只允許這台電視，開啟區網投放，建立防火牆規則
+.venv\Scripts\python.exe tools\travel-mode.py off           關閉旅遊模式，區網投放還原成開啟前的設定，移除防火牆規則
+.venv\Scripts\python.exe tools\travel-mode.py status        目前的設定與防火牆規則
+```
+
+同名的電視用 IP 或 uuid 分辨，例如關掉房間電視再 `scan` 一次，看哪一台消失。`scan` 只做探索，不對任何電視送出指令；`on` 會先掃描，找不到這個 uuid 就不改任何設定。`on`、`off` 會跳出系統管理員權限確認（UAC），完成後再查詢一次防火牆規則，以查詢結果為準。拒絕 UAC 或建立失敗時，旅遊模式的其他設定仍會開啟，但會警告「防火牆規則沒有建立」並以結束碼 1 結束，可以再執行一次 `on`。`on`、`off` 之後要重啟背景工作或 `start.bat` 才會生效。設定存在 `app.sqlite` 的 `travel_mode`、`travel_tv`、`travel_saved_lan_tv`。
+
+限制：
+
+- 電視的 IP 由旅館網路分配，可能改變；改變後電視讀不到串流，再執行一次 `on <uuid>` 更新防火牆規則。電視重設或更換後 uuid 也會變，要重新指定。
+- 防火牆只管連進這台電腦的 TCP 6970。掃描仍會在旅館網路發出探索封包（SSDP／mDNS），其他房客也看得到這台電腦；旅館網路本身的隔離不受影響。
+- 只處理 IPv4（伺服器本來就只監聽 IPv4）；不是 Windows 時不建立防火牆規則。網頁上看不到旅遊模式狀態，請用 `status`。
+
 ## 開發
 
 - 全部檢查：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test.ps1`（共用檔比對、Python 測試、ESLint、型別、vitest、建置；加 `-E2E` 跑無頭瀏覽器檢查，需要 `pip install -r requirements-dev.txt` 與 Edge）。

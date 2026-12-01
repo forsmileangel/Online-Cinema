@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import posixpath
 import re
+import subprocess
+import threading
 import time
-from collections import Counter
+from collections import Counter, OrderedDict
 import logging
 from urllib.parse import parse_qs, quote, urljoin
 
@@ -30,6 +32,16 @@ from .security import (
 
 _URI_ATTR = re.compile(r'URI="([^"]+)"')
 _ATTR = re.compile(r'([A-Z0-9-]+)=("[^"]*"|[^,]*)')
+_HEX_IV = re.compile(r"0[xX]([0-9a-fA-F]{1,32})")
+# Server-side AES-128 decryption info for transcoded segments: segment URL -> (key URL, 16-byte IV).
+_MAX_SEGMENT_KEYS = 16384
+_segment_keys_lock = threading.Lock()
+_segment_keys: OrderedDict[str, tuple[str, bytes]] = OrderedDict()
+# Short-lived height probe cache keyed by (host, path) so rotating query tokens reuse the verdict.
+_HEIGHT_CACHE_TTL = 600.0
+_MAX_HEIGHT_CACHE = 256
+_height_cache_lock = threading.Lock()
+_height_cache: OrderedDict[tuple[str, str], tuple[float, int]] = OrderedDict()
 
 
 def proxied_media(url: str, origin: str = "", *, nesthub: bool = False, web: bool = False) -> str:
@@ -190,16 +202,26 @@ def rewrite_playlist(text: str, base_url: str, origin: str = "", *, nesthub: boo
                      segments: list[str] | None = None, durations: list[float] | None = None) -> str:
     if len(text) > 2_000_000:
         raise UnsafeURL("playlist too large")
+    parent_host = (urlparse(base_url).hostname or "").lower()
+    # Decryption info comes from the playlist before adverts are cut: removed segments still count in the sequence.
+    original = text
     text = _skip_adverts(text, base_url)
     if nesthub:
         _validate_nesthub_playlist(text)
-    parent_host = (urlparse(base_url).hostname or "").lower()
     # Media playlists report their validated segment order for prefetching.
     collect = segments is not None and "#EXTINF" in text
+    track_keys = nesthub and "#EXT-X-STREAM-INF:" not in text
     seconds = 0.0
+    decrypt = _segment_decrypt_info(original, base_url, parent_host) if track_keys else {}
+    key_entries: list[tuple[str, tuple[str, bytes] | None]] = []
     out: list[str] = []
     for line in text.splitlines():
         stripped = line.strip()
+        if nesthub and stripped.startswith("#EXT-X-KEY:"):
+            method, uri, _iv = _parse_key_tag(stripped)
+            if method != "NONE":
+                _playlist_media_url(urljoin(base_url, uri), parent_host)
+            continue
         if stripped.startswith("#EXTINF:"):
             try:
                 seconds = float(stripped[8:].split(",")[0])
@@ -208,6 +230,8 @@ def rewrite_playlist(text: str, base_url: str, origin: str = "", *, nesthub: boo
         if stripped and not stripped.startswith("#"):
             abs_url = urljoin(base_url, stripped)
             validated = _playlist_media_url(abs_url, parent_host)
+            if track_keys:
+                key_entries.append((validated, decrypt.get(validated)))
             if collect:
                 segments.append(validated)
                 if durations is not None:
@@ -224,6 +248,8 @@ def rewrite_playlist(text: str, base_url: str, origin: str = "", *, nesthub: boo
             out.append(_URI_ATTR.sub(_repl, line))
             continue
         out.append(line)
+    if key_entries:
+        _remember_segment_keys(key_entries)
     return "\n".join(out) + "\n"
 
 
@@ -371,15 +397,238 @@ def renditions(upstream_url: str, deadline: float) -> dict | None:
                 full_hd=pick(max(full_hd, key=rank) if full_hd and best[1] > 1080 else None))
 
 
-def _validate_nesthub_playlist(text: str) -> None:
-    for line in text.splitlines():
-        attrs = dict(_ATTR.findall(line))
-        if (line.startswith(("#EXT-X-MAP:", "#EXT-X-BYTERANGE:"))
-                or (line.startswith("#EXT-X-KEY:") and attrs.get("METHOD") != "NONE")):
+def _parse_media_sequence(line: str) -> int:
+    raw = line.split(":", 1)[1].strip() if ":" in line else ""
+    if not (raw.isascii() and raw.isdigit()):
+        raise ValueError("此來源的分段格式尚不支援 Nest Hub 720p 相容模式，請改選其他來源")
+    return int(raw)
+
+
+def _parse_key_tag(line: str) -> tuple[str, str, bytes | None]:
+    raw = line.split(":", 1)[1] if ":" in line else ""
+    attrs = {k: v.strip('"') for k, v in _ATTR.findall(raw)}
+    method = attrs.get("METHOD", "")
+    if method == "NONE":
+        return "NONE", "", None
+    if method != "AES-128" or not attrs.get("URI") or attrs.get("KEYFORMAT", "identity") != "identity":
+        raise ValueError("此來源的分段格式尚不支援 Nest Hub 720p 相容模式，請改選其他來源")
+    iv: bytes | None = None
+    if "IV" in attrs:
+        match = _HEX_IV.fullmatch(attrs["IV"].strip())
+        if not match:
             raise ValueError("此來源的分段格式尚不支援 Nest Hub 720p 相容模式，請改選其他來源")
+        iv = int(match.group(1), 16).to_bytes(16, "big")
+    return method, attrs["URI"], iv
 
 
-def nesthub_media_url(proxy_url: str, deadline: float, *, strict: bool = False) -> str:
+def _segment_decrypt_info(text: str, base_url: str, parent_host: str) -> dict[str, tuple[str, bytes] | None]:
+    """Key URL and 16-byte IV of each segment, keyed by its validated URL; every segment advances the sequence."""
+    seq = 0
+    current_key: tuple[str, bytes | None] | None = None
+    key_ok = True
+    info: dict[str, tuple[str, bytes] | None] = {}
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("#EXT-X-MEDIA-SEQUENCE:"):
+            seq = _parse_media_sequence(stripped)
+        elif stripped.startswith("#EXT-X-KEY:"):
+            current_key, key_ok = None, True
+            try:
+                method, uri, iv = _parse_key_tag(stripped)
+                if method != "NONE":
+                    current_key = (_playlist_media_url(urljoin(base_url, uri), parent_host), iv)
+            except (ValueError, UnsafeURL):
+                key_ok = False  # Only matters if a kept segment uses it; the caller's own pass then rejects it.
+        elif stripped and not stripped.startswith("#"):
+            try:
+                seg_url = _playlist_media_url(urljoin(base_url, stripped), parent_host)
+            except UnsafeURL:
+                seg_url = ""  # Removed adverts may point anywhere; they only take up a sequence number.
+            if seg_url and key_ok:
+                if current_key is None:
+                    info[seg_url] = None
+                else:
+                    info[seg_url] = (current_key[0], current_key[1] if current_key[1] is not None else seq.to_bytes(16, "big"))
+            seq += 1
+    return info
+
+
+def _remember_segment_keys(entries: list[tuple[str, tuple[str, bytes] | None]]) -> None:
+    if not entries:
+        return
+    with _segment_keys_lock:
+        for url, info in entries:
+            _segment_keys.pop(url, None)
+            if info is not None:
+                _segment_keys[url] = info
+        while len(_segment_keys) > _MAX_SEGMENT_KEYS:
+            _segment_keys.popitem(last=False)
+
+
+def _segment_key(url: str) -> tuple[str, bytes] | None:
+    with _segment_keys_lock:
+        info = _segment_keys.get(url)
+        if info is not None:
+            _segment_keys.move_to_end(url)
+        return info
+
+
+def _fetch_key(key_url: str, deadline: float | None = None) -> bytes:
+    key_url = assert_hls_url(key_url)
+    key = next_buffer.cached(key_url)
+    if key is None:
+        wait_for = min(8.0, max(0.0, deadline - time.monotonic())) if deadline is not None else 8.0
+        key = seg_cache.get(key_url) or seg_cache.wait(key_url, wait_for)
+    if key is None:
+        end = deadline if deadline is not None else time.monotonic() + 10
+        with seg_cache.fetching(key_url) as owner:
+            if owner:
+                referer, imp = _media_context(key_url)
+                key = _fetch_segment(key_url, referer, imp, end)
+                seg_cache.put(key_url, key)
+        if key is None:
+            wait_for = min(8.0, max(0.0, end - time.monotonic()))
+            key = seg_cache.get(key_url) or seg_cache.wait(key_url, wait_for)
+    else:
+        touch_media_host(key_url)
+    if key is None:
+        raise RuntimeError("無法取得分段解密金鑰")
+    return key
+
+
+def clear_segment(url: str, raw: bytes, *, deadline: float | None = None) -> bytes:
+    """Decrypt an AES-128 segment when its playlist registered a key; otherwise return raw bytes."""
+    info = _segment_key(url)
+    if info is None:
+        return raw
+    key_url, iv = info
+    key = _fetch_key(key_url, deadline)
+    if len(key) != 16:
+        raise ValueError("分段解密金鑰長度無效")
+    if not raw or len(raw) % 16:
+        raise ValueError("加密分段長度無效")
+    from Crypto.Cipher import AES
+    from Crypto.Util.Padding import unpad
+    try:
+        return unpad(AES.new(key, AES.MODE_CBC, iv=iv).decrypt(raw), 16, style="pkcs7")
+    except ValueError as e:
+        raise ValueError("分段解密失敗") from e
+
+
+def _parse_video_size(text: str) -> tuple[int, int] | None:
+    video = re.search(r"Stream #[^\n]*?: Video: [^\n]*", text)
+    if not video:
+        return None
+    size = re.search(r",\s*(\d{2,5})x(\d{2,5})\b", video.group(0))
+    if not size:
+        return None
+    width, height = int(size.group(1)), int(size.group(2))
+    return (width, height) if width > 0 and height > 0 else None
+
+
+def _probe_video_size(data: bytes, timeout: float = 5.0) -> tuple[int, int] | None:
+    if not data or timeout <= 0:
+        return None
+    import imageio_ffmpeg
+    command = [imageio_ffmpeg.get_ffmpeg_exe(), "-nostdin", "-hide_banner",
+               "-protocol_whitelist", "pipe", "-f", "mpegts", "-i", "pipe:0"]
+    try:
+        result = subprocess.run(command, input=data[:4_000_000], stdout=subprocess.DEVNULL,
+                                stderr=subprocess.PIPE, timeout=timeout,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return _parse_video_size(result.stderr.decode("utf-8", "replace"))
+
+
+def _first_segment_info(text: str, base_url: str, parent_host: str,
+                        decrypt: dict[str, tuple[str, bytes] | None]) -> tuple[str, tuple[str, bytes] | None]:
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#"):
+            seg_url = _playlist_media_url(urljoin(base_url, stripped), parent_host)
+            return seg_url, decrypt.get(seg_url)
+    return "", None
+
+
+def probe_height(upstream_url: str, deadline: float) -> int | None:
+    """Return the video height of a media playlist by probing its first segment, or None."""
+    upstream_url = assert_hls_url(upstream_url)
+    if not urlparse(upstream_url).path.lower().endswith(".m3u8"):
+        return None
+    parsed = urlparse(upstream_url)
+    cache_key = ((parsed.hostname or "").lower(), parsed.path)
+    now = time.monotonic()
+    with _height_cache_lock:
+        hit = _height_cache.get(cache_key)
+        if hit is not None:
+            if hit[0] > now:
+                _height_cache.move_to_end(cache_key)
+                return hit[1]
+            del _height_cache[cache_key]
+    if deadline - time.monotonic() <= 0:
+        return None
+    text, base_url = _read_playlist(upstream_url, deadline)
+    original = text  # Adverts removed below still count in the media sequence.
+    text = _skip_adverts(text, base_url)
+    if "#EXT-X-STREAM-INF:" in text:
+        return None
+    _validate_nesthub_playlist(text)
+    parent_host = (urlparse(base_url).hostname or "").lower()
+    first_seg, first_key = _first_segment_info(text, base_url, parent_host,
+                                               _segment_decrypt_info(original, base_url, parent_host))
+    if not first_seg:
+        return None
+    _remember_segment_keys([(first_seg, first_key)])
+    raw = next_buffer.cached(first_seg)
+    if raw is None:
+        wait_for = min(4.0, max(0.0, deadline - time.monotonic()))
+        raw = seg_cache.get(first_seg) or seg_cache.wait(first_seg, wait_for)
+    if raw is None:
+        if deadline - time.monotonic() <= 0:
+            return None
+        with seg_cache.fetching(first_seg) as owner:
+            if owner:
+                referer, imp = _media_context(first_seg)
+                raw = _fetch_segment(first_seg, referer, imp, deadline)
+                seg_cache.put(first_seg, raw)
+        if raw is None:
+            wait_for = min(4.0, max(0.0, deadline - time.monotonic()))
+            raw = seg_cache.get(first_seg) or seg_cache.wait(first_seg, wait_for)
+    else:
+        touch_media_host(first_seg)
+    if not raw:
+        return None
+    data = clear_segment(first_seg, raw, deadline=deadline)
+    left = deadline - time.monotonic()
+    if left <= 0:
+        return None
+    size = _probe_video_size(data, timeout=min(left, 5.0))
+    if not size:
+        return None
+    height = size[1]
+    with _height_cache_lock:
+        _height_cache.pop(cache_key, None)
+        _height_cache[cache_key] = (time.monotonic() + _HEIGHT_CACHE_TTL, height)
+        while len(_height_cache) > _MAX_HEIGHT_CACHE:
+            _height_cache.popitem(last=False)
+    return height
+
+
+def _validate_nesthub_playlist(text: str, *, aes: bool = True) -> None:
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith(("#EXT-X-MAP:", "#EXT-X-BYTERANGE:")):
+            raise ValueError("此來源的分段格式尚不支援 Nest Hub 720p 相容模式，請改選其他來源")
+        if stripped.startswith("#EXT-X-KEY:"):
+            # Only a caller that asked for it converts encrypted segments; the others keep refusing them.
+            if _parse_key_tag(stripped)[0] != "NONE" and not aes:
+                raise ValueError("此來源的分段格式尚不支援 Nest Hub 720p 相容模式，請改選其他來源")
+        elif stripped.startswith("#EXT-X-MEDIA-SEQUENCE:"):
+            _parse_media_sequence(stripped)
+
+
+def nesthub_media_url(proxy_url: str, deadline: float, *, strict: bool = False, aes: bool = False) -> str:
     parsed = urlparse(proxy_url)
     urls = parse_qs(parsed.query).get("u", [])
     if parsed.path != "/api/hls" or len(urls) != 1:
@@ -413,13 +662,15 @@ def nesthub_media_url(proxy_url: str, deadline: float, *, strict: bool = False) 
         text, base = _read_playlist(upstream, deadline)
     else:
         try:
-            _validate_nesthub_playlist(text)
+            _validate_nesthub_playlist(text, aes=aes)
         except ValueError:
             if strict:
                 raise ValueError("此來源的分段格式暫不支援 720p 轉換，請使用來源畫質") from None
             return proxy_url  # An unlabelled source may already play natively.
     if strict and "#EXT-X-STREAM-INF:" in text:
         raise ValueError("此來源的多層播放清單暫不支援 720p 轉換，請使用來源畫質")
+    if not compatible:
+        _validate_nesthub_playlist(text, aes=aes)
     # Validate nested URLs before asking the receiver to load the media.
     rewrite_playlist(text, base, nesthub=not compatible)
     return proxied_media(upstream, f"{parsed.scheme}://{parsed.netloc}" if parsed.netloc else "", nesthub=not compatible)
@@ -427,7 +678,8 @@ def nesthub_media_url(proxy_url: str, deadline: float, *, strict: bool = False) 
 
 def _nesthub_segment(request: Request, url: str, raw: bytes) -> Response:
     from .nesthub import transcode
-    data = transcode(url, raw, web=True) if request.query_params.get("web") == "1" else transcode(url, raw)
+    plain = clear_segment(url, raw)
+    data = transcode(url, plain, web=True) if request.query_params.get("web") == "1" else transcode(url, plain)
     headers = {"Cache-Control": "private, max-age=3600", "Accept-Ranges": "bytes"}
     status = 200
     total = len(data)

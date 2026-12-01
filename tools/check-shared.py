@@ -26,7 +26,7 @@ SHARED_FILES = [
     "backend/sites/mmov.py", "backend/sites/mvffm.py",
     "tests/test_alternatives.py", "tests/test_anigamer.py", "tests/test_cast_activation.py",
     "tests/test_cast_downshift.py", "tests/test_cast_quality.py", "tests/test_cast_session.py",
-    "tests/test_cast_standby.py", "tests/test_cast_volume.py", "tests/test_chinaq.py",
+    "tests/test_cast_standby.py", "tests/test_cast_tall_720p.py", "tests/test_cast_volume.py", "tests/test_chinaq.py",
     "tests/test_chinaq_availability.py", "tests/test_chinaq_playback.py", "tests/test_db_cache.py",
     "tests/test_display.py", "tests/test_dns_guard.py", "tests/test_episode_preflight.py", "tests/test_gimy.py",
     "tests/test_health.py", "tests/test_history_library.py", "tests/test_home_fill.py", "tests/test_hongguo.py",

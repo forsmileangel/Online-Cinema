@@ -144,6 +144,16 @@ def is_nest_hub(uuid: str) -> bool:
     return "nest hub" in model or "google home hub" in model
 
 
+def is_chromecast(uuid: str) -> bool:
+    """True for a Chromecast receiver other than Nest Hub (never DLNA)."""
+    with _lock:
+        device = _casts.get(uuid)
+    if device is None or isinstance(device, dlna.Renderer):
+        return False
+    model = str(getattr(device.cast_info, "model_name", "") or "").lower()
+    return "nest hub" not in model and "google home hub" not in model
+
+
 def selected_uuid() -> str:
     return db.get_setting("cast_uuid", "")
 

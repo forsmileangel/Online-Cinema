@@ -196,6 +196,7 @@ class SettingsOut(BaseModel):
     source: str = "hongguo"
     theme: str = ""
     lan_tv: bool = False
+    cast_tall_720p: bool = False
     in_kaohsiung: bool = False
     lan_ips: list[str] = []
     tv_code: str = ""
@@ -209,6 +210,7 @@ class SettingsIn(BaseModel):
     source: str | None = None
     theme: str | None = None
     lan_tv: bool | None = None
+    cast_tall_720p: bool | None = None
     in_kaohsiung: bool | None = None
 
 

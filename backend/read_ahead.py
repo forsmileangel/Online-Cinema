@@ -161,7 +161,7 @@ def _fetch(window: Window, url: str, duration: float) -> None:
             del window.fetches[:-64]
         if window.convert:
             from .nesthub import transcode
-            transcode(url, data, web=window.web)  # The receiver gets the 720p copy at once.
+            transcode(url, hls_proxy.clear_segment(url, data), web=window.web)  # The receiver gets the 720p copy at once.
     except SiteBusy as exc:
         with _lock:
             window.error = str(exc)  # _fetch_segment already paused this host.
@@ -220,7 +220,7 @@ def prime(rx: str, upstream: str, position: float, *, convert: bool = False, web
     text, base = hls_proxy._read_playlist(upstream, time.monotonic() + 10)
     segments: list[str] = []
     seconds: list[float] = []
-    hls_proxy.rewrite_playlist(text, base, segments=segments, durations=seconds)
+    hls_proxy.rewrite_playlist(text, base, nesthub=convert, web=web, segments=segments, durations=seconds)
     if not segments:
         return None  # A master playlist: the receiver's own requests open the window.
     seg_cache.remember(segments, seconds)

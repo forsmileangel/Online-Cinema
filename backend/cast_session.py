@@ -50,6 +50,7 @@ class PlaybackSession:
         self.upstream = ""
         self.mime = ""
         self.media_title = ""
+        self.keep_source_episode: str | None = None
         self.governor = cast_quality.Governor(time.monotonic())
         self.snapshot = dict(uuid=self.uuid, session_id=self.id, content_id="", playing=False, paused=False,
                              idle=False, buffering=False, current_time=body.get("position_sec", 0), duration=0,
@@ -195,20 +196,48 @@ class PlaybackSession:
         best = (self.renditions or {}).get("best")
         read_ahead.add_receiver(cast.device_host(self.uuid))  # This computer reads ahead for the receiver.
         url = origin + offline.media_url(local_key) if local_key else hls_proxy.proxied_media(best["url"] if best else upstream, origin)
+        quality, quality_label, quality_reason = "source", f"{best['height']}p" if best and best["height"] else "", ""
+        keep_requested = self.keep_source_episode is not None and episode == self.keep_source_episode
+        if not keep_requested:
+            self.keep_source_episode = None
+        source_url, source_label = url, quality_label
+        auto_720p = keep_source = False
+        # "Restore quality" only matters where the automatic conversion would apply.
+        if (not local_key and mime == "application/vnd.apple.mpegurl"
+                and not cast.is_nest_hub(self.uuid) and cast.is_chromecast(self.uuid)
+                and db.get_setting("cast_tall_720p", "") == "1"):
+            keep_source = keep_requested
+            if not keep_source:
+                tall_url, tall_label = self._tall_720p_target(best, upstream, origin, position)
+                if tall_url:
+                    url, quality, quality_label, quality_reason = tall_url, "720p", tall_label, "tall"
+                    auto_720p = True
+        if not self.valid():
+            return
         self.governor.reset(time.monotonic())
-        self.publish(playlist=playlist, title=title, episode_id=episode, warning="", quality="source",
-                     quality_label=f"{best['height']}p" if best and best["height"] else "", quality_reason="", buffer_ahead=0)
+        if auto_720p or keep_source:
+            self.governor.stop()
+        self.publish(playlist=playlist, title=title, episode_id=episode, warning="", quality=quality,
+                     quality_label=quality_label, quality_reason=quality_reason, buffer_ahead=0)
         try:
             state = cast.play(url, mime, title, position, self.uuid, guard=self.valid, marker=marker, expected=cast.session_content(self.uuid, self.id) or self.snapshot["content_id"])
-        except RuntimeError:
-            fallback = (self.renditions or {}).get("full_hd")
-            if not fallback or not self.valid():
-                raise
-            # A receiver without 4K decoding refuses the top rendition; 1080p still plays.
-            self.renditions["best"] = fallback
-            self.publish(quality_label=f"{fallback['height']}p")
-            url = hls_proxy.proxied_media(fallback["url"], origin)
-            state = cast.play(url, mime, title, position, self.uuid, guard=self.valid, marker=marker, expected=cast.session_content(self.uuid, self.id) or self.snapshot["content_id"])
+        except (RuntimeError, TimeoutError) as e:
+            if auto_720p:
+                if not self.valid():
+                    raise
+                # The converted stream did not start; the original quality still plays.
+                self.governor.reset(time.monotonic())
+                self.publish(quality="source", quality_label=source_label, quality_reason="")
+                state = cast.play(source_url, mime, title, position, self.uuid, guard=self.valid, marker=marker, expected=cast.session_content(self.uuid, self.id) or self.snapshot["content_id"])
+            else:
+                fallback = (self.renditions or {}).get("full_hd") if isinstance(e, RuntimeError) else None
+                if not fallback or not self.valid():
+                    raise
+                # A receiver without 4K decoding refuses the top rendition; 1080p still plays.
+                self.renditions["best"] = fallback
+                self.publish(quality_label=f"{fallback['height']}p")
+                url = hls_proxy.proxied_media(fallback["url"], origin)
+                state = cast.play(url, mime, title, position, self.uuid, guard=self.valid, marker=marker, expected=cast.session_content(self.uuid, self.id) or self.snapshot["content_id"])
         if not self.valid():
             return
         self.previous = state
@@ -272,9 +301,39 @@ class PlaybackSession:
         self.publish(quality="720p", quality_label=label or "720p", quality_reason=cause,
                      warning="片源速度不穩，已暫時改用 720p 播放" if cause == "upstream" else "電視端網路較慢，已暫時改用 720p 播放")
 
+    def _tall_720p_target(self, best: dict | None, upstream: str, origin: str, position: float) -> tuple[str, str]:
+        """Return (url, label) for 720p playback when the stream is taller than 1080px, else ('', '')."""
+        try:
+            height = best["height"] if best and best.get("height") else hls_proxy.probe_height(
+                best["url"] if best else upstream, time.monotonic() + 10
+            )
+            if not height or height <= 1080 or not self.valid():
+                return "", ""
+            lower = (self.renditions or {}).get("lower")
+            if lower:
+                url = hls_proxy.proxied_media(lower["url"], origin)
+                primed, transcoded = lower["url"], False
+                label = f"{lower['height']}p" if lower.get("height") else "720p"
+            else:
+                source = best["url"] if best else upstream
+                url = hls_proxy.nesthub_media_url(hls_proxy.proxied_media(source, origin), time.monotonic() + 10, strict=True, aes=True)
+                transcoded = parse_qs(urlparse(url).query).get("nesthub") == ["1"]
+                if transcoded:
+                    url += "&web=1"
+                primed = parse_qs(urlparse(url).query).get("u", [source])[0]
+                label = "720p（電腦轉檔）" if transcoded else "720p"
+            try:
+                read_ahead.prime(self.receiver_marker(), primed, position, convert=transcoded, web=transcoded)
+            except Exception:
+                pass  # The receiver's own requests open the window.
+            return url, label
+        except Exception:
+            return "", ""  # Probe or format failure falls back to original quality.
+
     def restore_quality(self):
         best = (self.renditions or {}).get("best")
         label = self._reload(best["url"] if best else None)
+        self.keep_source_episode = self.snapshot["episode_id"]
         self.governor.stop()  # The viewer chose this quality for the rest of the episode.
         self.publish(quality="source", quality_label=label, quality_reason="", warning="")
 

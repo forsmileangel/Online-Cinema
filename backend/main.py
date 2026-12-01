@@ -531,6 +531,7 @@ def get_settings():
         source=catalog.current_source(),
         theme=db.get_setting("theme", ""),
         lan_tv=lan_on,
+        cast_tall_720p=db.get_setting("cast_tall_720p", "") == "1",
         in_kaohsiung=db.get_setting("in_kaohsiung", "") == "1",
         lan_ips=ips,
         tv_code=code if lan_on else "",
@@ -567,6 +568,8 @@ def put_settings(body: SettingsIn):
             db.set_setting("lan_tv", "1" if body.lan_tv else "0")
             if body.lan_tv:
                 tv_session.ensure_code()
+        if body.cast_tall_720p is not None:
+            db.set_setting("cast_tall_720p", "1" if body.cast_tall_720p else "0")
         if body.in_kaohsiung is not None:
             db.set_setting("in_kaohsiung", "1" if body.in_kaohsiung else "0")
         return get_settings()

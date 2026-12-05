@@ -88,6 +88,8 @@
   border-radius: 8px;
 }
 .dl-confirm { margin: 12px 0; padding: 16px; border: 1px solid var(--danger); border-radius: 8px; }
+.dl-toolbar > .dl-confirm, .dl-toolbar-status { flex: 1 0 100%; margin: 0; }
+.dl-confirm-titles { max-height: 4.5em; overflow-y: auto; }
 .dl-section { margin-top: 28px; }
 .dl-section > h2 { font-size: 20px; margin: 0 0 8px; }
 .dl-group h3 { font-size: 17px; margin: 16px 0 4px; }

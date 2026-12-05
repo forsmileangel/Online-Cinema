@@ -313,13 +313,14 @@ export function OfflineLibrary() {
       <span>{chosen.length} 集已選 · {size(chosen.reduce((sum, item) => sum + (item.size || 0), 0))}</span>
       <button className="btn alt" disabled={!chosen.length || busy} onClick={() => setConfirm("selected")}>刪除選取（{chosen.length}）</button>
       {chosen.length ? <button className="btn alt" disabled={busy} onClick={() => { setSelected(new Set()); setConfirm(""); }}>取消選取</button> : null}
+      {/* Inside the bar that stays on screen: the button is pressed from far down a long list. */}
+      {confirm === "selected" ? <div role="alertdialog" aria-label="確認刪除離線影片" className="dl-confirm">
+        <p>永久刪除所選 {chosen.length} 集？正在播放這些本地影片時可能中斷；若檔案被其他程式占用，會顯示原因並保留重試操作。</p>
+        <p className="dl-confirm-titles">{[...new Set(chosen.map(item => item.title))].join("、")}</p>
+        <button className="btn" disabled={busy} onClick={() => void remove(chosen, true)}>確認刪除 {chosen.length} 集</button>{" "}<button className="btn alt" disabled={busy} onClick={() => setConfirm("")}>保留影片</button>
+      </div> : null}
+      {message ? <p role="status" className="dl-toolbar-status">{message}</p> : null}
     </div>
-    {confirm === "selected" ? <div role="alertdialog" aria-label="確認刪除離線影片" className="dl-confirm">
-      <p>永久刪除所選 {chosen.length} 集？正在播放這些本地影片時可能中斷；若檔案被其他程式占用，會顯示原因並保留重試操作。</p>
-      <p>{[...new Set(chosen.map(item => item.title))].join("、")}</p>
-      <button className="btn" disabled={busy} onClick={() => void remove(chosen, true)}>確認刪除 {chosen.length} 集</button>{" "}<button className="btn alt" disabled={busy} onClick={() => setConfirm("")}>保留影片</button>
-    </div> : null}
-    {message ? <p role="status">{message}</p> : null}
     {error ? <p role="alert">{error}</p> : null}
     {loaded && !items.length && !error ? <p>尚未下載影片。請到播放頁展開「離線下載」，點「選擇集數下載」，勾選想下載的集數。</p> : null}
     {items.length && !visible.length ? <p>沒有符合的離線影片。</p> : null}

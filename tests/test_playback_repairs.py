@@ -140,21 +140,29 @@ class CdnRepairTests(unittest.TestCase):
 
 class GimyRepairTests(unittest.TestCase):
     def setUp(self):
-        validate = patch.object(gimy, "dlna_media_url")
+        # A line whose playlist does not pass the check: its host is now trusted, its content still is not.
+        def check(url, *args, **kwargs):
+            if 'broken.example.org' in url: raise security.UnsafeURL('unsupported segment')
+        validate = patch.object(gimy, "dlna_media_url", side_effect=check)
         validate.start(); self.addCleanup(validate.stop)
+        for name in ('_extra_media_hosts', '_extra_media_sources'):
+            state = patch.object(security, name, {}); state.start(); self.addCleanup(state.stop)
         gimy._hot_memo=None;gimy._search_memo.clear();gimy._search_links.clear();gimy._search_inflight.clear();gimy._search_cooldown=None
 
     def test_bad_or_timed_out_first_route_uses_second(self):
-        for failure in ['cdn','timeout']:
+        for failure in ['cdn','timeout','private']:
             calls=[]
             def get(path,**kwargs):
                 calls.append(path)
                 if '/detail/' in path:return fixture('gimy_detail.html')
                 if '-2-' in path:
                     if failure=='timeout':raise TimeoutError('first route')
-                    return '<script>var player_data={"encrypt":0,"url":"https://unlisted.example.org/a.m3u8"};</script>'
+                    host = 'broken.example.org' if failure=='cdn' else '192.168.0.1'
+                    return '<script>var player_data={"encrypt":0,"url":"https://%s/a.m3u8"};</script>' % host
                 return fixture('gimy_play.html')
-            with self.subTest(failure=failure),patch.object(gimy,'_get',side_effect=get),patch.object(security,'_assert_not_private'):
+            def public(host):
+                if host == '192.168.0.1': raise security.UnsafeURL('address not allowed')
+            with self.subTest(failure=failure),patch.object(gimy,'_get',side_effect=get),patch.object(security,'_assert_not_private',side_effect=public):
                 result=gimy.fetch_video('485760',ep='1')
             self.assertEqual(result.resolved_episode_id,'1')
             self.assertEqual(calls[-1],'/play/485760-7-1.html')

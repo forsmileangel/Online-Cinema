@@ -1,7 +1,9 @@
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import urlparse
 
+from backend import hls_proxy, security
 from backend.sites import available, gimy
 from backend.security import UnsafeURL, assert_hls_url, assert_image_url
 
@@ -17,6 +19,11 @@ class GimyTests(unittest.TestCase):
     def setUp(self):
         validate = patch.object(gimy, "dlna_media_url")
         validate.start(); self.addCleanup(validate.stop)
+        for name in ("_extra_media_hosts", "_extra_media_sources", "_public_hosts"):
+            state = patch.object(security, name, {})
+            state.start(); self.addCleanup(state.stop)
+        public = patch.object(security, "_assert_not_private")  # No DNS in tests.
+        public.start(); self.addCleanup(public.stop)
         gimy._hot_memo = None
         gimy._search_memo.clear()
         gimy._search_links.clear()
@@ -128,6 +135,27 @@ class GimyTests(unittest.TestCase):
         self.assertEqual(played, ["/play/485591-10-7.html"])
         self.assertTrue(next(e for e in video.episodes if e.id == "7").playlist)
         self.assertEqual(video.resolved_episode_id, "7")
+
+    def test_a_line_host_the_play_page_names_is_trusted_as_gimys_for_an_hour(self):
+        # The lines' hosts rotate: on 2026-12-05 none of the six a title offered was in the fixed list.
+        url = "https://svip.new-line.example/20261121/a/index.m3u8"
+        with self.assertRaises(UnsafeURL):
+            assert_hls_url(url)
+        self.assertEqual(gimy._hls(url.replace("/", "\\/")), hls_proxy.proxied_media(url))
+        assert_hls_url(url)
+        self.assertEqual(security.media_host_source("svip.new-line.example"), "gimy")
+        self.assertEqual(hls_proxy._media_context(url)[0], "https://gimyai.tw/")
+        # Its segments on another host are followed like any remembered line's, with Gimy's Referer.
+        child = hls_proxy._playlist_media_url("https://cdn.other.example/a/0.ts", "svip.new-line.example")
+        self.assertEqual(security.media_host_source(urlparse(child).hostname), "gimy")
+
+    def test_a_line_host_must_be_public_https_and_a_playlist(self):
+        with patch.object(security, "_assert_not_private", side_effect=UnsafeURL("address not allowed")):
+            self.assertEqual(gimy._hls("https://router.example/a/index.m3u8"), "")
+        self.assertEqual(gimy._hls("http://svip.new-line.example/a/index.m3u8"), "")
+        self.assertEqual(gimy._hls("https://svip.new-line.example/a/index.mp4"), "")
+        self.assertEqual(gimy._hls("https://user:pw@svip.new-line.example/a/index.m3u8"), "")
+        self.assertEqual(security._extra_media_hosts, {})
 
     def test_cdn_and_cover_hosts_are_allowed(self):
         with patch("backend.security._assert_not_private"):

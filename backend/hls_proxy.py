@@ -265,7 +265,7 @@ def _media_context(url: str) -> tuple[str, str | None]:
         return "https://www.hongguoapp.cn/", "chrome131"
     if any(part in host for part in ("bfllvip", "fengbao", "baofeng", "ppqrrs", "10cong", "wangwangzyvod", "hongguoapp")):
         return "https://www.hongguoapp.cn/", "chrome131"
-    if is_gimy_cdn(host) or "gimyai" in host or host.endswith("gimy.tw"):
+    if is_gimy_cdn(host) or media_host_source(host) == "gimy" or "gimyai" in host or host.endswith("gimy.tw"):
         return "https://gimyai.tw/", "chrome131"
     if is_chinaq_cdn(host) or "chinaq" in host:
         return "https://chinaq.fun/", "chrome131"

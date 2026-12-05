@@ -19,7 +19,9 @@ from ..security import (
     SiteBusy,
     SourceUnavailable,
     UnsafeURL,
+    assert_https_url,
     assert_image_url,
+    remember_media_host,
     safe_search_query,
     safe_video_id,
 )
@@ -116,7 +118,12 @@ def _hls(url: str) -> str:
         return ""
     if ".m3u8" not in urlparse(u).path.lower():
         return ""
+    host = (urlparse(u).hostname or "").lower()
     try:
+        # The line hosts rotate faster than any fixed list (all six were new on 2026-12-05), so trust
+        # the one Gimy's own play page names, still requiring https and a public address.
+        assert_https_url(u, {host})
+        remember_media_host(host, source="gimy")
         return proxied_media(u)
     except UnsafeURL:
         return ""

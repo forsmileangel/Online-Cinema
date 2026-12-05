@@ -876,13 +876,21 @@ export function Player({
     toggleFs();
   }
 
+  const wheelRest = useRef(0);
   const wheelRef = useRef<(e: WheelEvent) => void>(() => {});
   wheelRef.current = (e) => {
     if (casting) return;
     const v = videoRef.current;
     if (!v) return;
     e.preventDefault();
-    nudgeVolume(e.deltaY < 0 ? 0.05 : -0.05);
+    // One notch of a wheel (about 100 px, or 3 lines) moves the volume 2 points. A touchpad or a
+    // smooth wheel sends many small events for the same turn, so they add up to that, not a notch each.
+    const px = e.deltaMode === 1 ? e.deltaY * 100 / 3 : e.deltaMode === 2 ? e.deltaY * 100 : e.deltaY;
+    wheelRest.current -= px / 50;
+    const points = Math.trunc(wheelRest.current);
+    if (!points) return;
+    wheelRest.current -= points;
+    nudgeVolume(points / 100);
   };
 
   useEffect(() => {
